@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "arke"
+version = "0.1.0"
+description = "Arke — Iris's twin, the second bow. The outer perimeter for the rendering servers: a standalone passthrough (:1216) that fronts the forge-neo sdapi surface verbatim under the forge-neo/ prefix and switches between render servers (clxbox / crunch / chora) at one point. Only Iris talks to Arke; Arke is the only thing that talks to the forges."
+readme = "README.md"
+requires-python = ">=3.13"
+license = { text = "MIT" }
+authors = [{ name = "m3rcurial (lUX squad)" }, { name = "Rob Kunkle" }]
+keywords = ["proxy", "sdapi", "forge-neo", "render", "gateway"]
+
+# Deliberately tiny. Arke is pure HTTP relay — no ML deps, no image deps, no clients
+# beyond stdlib urllib (house rule carried from Iris: ONE socket chokepoint, stdlib).
+dependencies = [
+    "fastapi>=0.136,<0.138",
+    "uvicorn>=0.34",
+    "pyyaml==6.0.3",
+]
+
+[project.scripts]
+arke = "arke.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/arke"]

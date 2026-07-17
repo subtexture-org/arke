@@ -1,0 +1,27 @@
+# arke.default.yml — packaged defaults. Override via $ARKE_CONFIG → ./arke.yml →
+# ~/.config/arke/arke.yml (deep-merged over this file — a partial override file only
+# overrides the keys it names; it never shadows the rest of the defaults).
+
+server:
+  # Locked to the box: only Iris calls Arke, and Iris is local. Widen deliberately,
+  # in the override file, if that ever changes.
+  bind: "127.0.0.1"
+  port: 1216
+
+# The render servers Arke can front. Names are the switch handles; values are the
+# forge-neo roots. (.local mDNS names assumed for crunch/chora — correct in override
+# if they resolve differently.)
+render_servers:
+  clxbox: "http://clxbox.local:7860"
+  crunch: "http://crunch.local:7860"
+  chora:  "http://chora.local:7860"
+
+# Which render server is live. Switch at runtime via POST /servers/active — the switch
+# is persisted into ~/.config/arke/arke.yml so it survives a restart.
+active: "clxbox"
+
+timeouts:
+  # Socket timeout for GET passthroughs (info reads — they should answer fast).
+  # POSTs get NO timeout: a render POST blocks in the forge's queue_lock until the
+  # job is done; waiting in the FIFO is queued, not stuck.
+  read_s: 15
