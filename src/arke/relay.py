@@ -13,12 +13,23 @@ originates a status ONLY when there is no upstream response at all
 SWITCHING lives here too: active_url() is the ONE resolution point for "which
 render server." POST /servers/active changes it (persisted); nothing else in the
 system ever names a forge host.
+
+THE POOL (v0.2, 2026-08-26): with a second render box live, backend selection —
+and therefore the ONE-GPU-JOB-PER-BOX guard — moved HERE from Iris (Iris keeps an
+admission semaphore sized to the pool; the per-box serialization lives where the
+box is chosen, which is this module). `render_pool.enabled` in arke.yml names the
+backends GPU POSTs may dispatch across; absent/empty → [active] (v0.1 behavior,
+single box, unchanged). Each backend has its own one-job lock: a GPU POST takes
+the first FREE backend in pool order; all busy → the route layer's 503 (which
+Iris relays into the bounce-no-burn requeue contract). Reads and every other
+passthrough still go to `active` only — dispatch applies to GPU work alone.
 """
 from __future__ import annotations
 
 import datetime as _dt
 import http.client as _http_client
 import sys
+import threading
 import time as _time
 import urllib.error
 import urllib.request
@@ -44,13 +55,63 @@ def active_name() -> str:
     return str(config.get("active", default="clxbox"))
 
 
-def active_url() -> str:
-    """The render server Arke is CURRENTLY pointed at — the one resolution point."""
-    url = servers().get(active_name())
+def server_url(name: str) -> str:
+    """Resolve a NAMED render server to its URL — the one resolution point."""
+    url = servers().get(name)
     if not url:
         raise UpstreamUnavailable(
-            f"active render server {active_name()!r} is not in render_servers")
+            f"render server {name!r} is not in render_servers")
     return url.rstrip("/")
+
+
+def active_url() -> str:
+    """The render server Arke is CURRENTLY pointed at (reads + non-GPU passthrough)."""
+    return server_url(active_name())
+
+
+# ── the render pool: per-backend one-job locks (the guard that moved from Iris) ──
+#
+# One lock per named backend, created on first touch. A GPU POST holds its backend's
+# lock for the whole relay — so a box NEVER sees two concurrent GPU jobs through the
+# perimeter (the clxbox-OOM invariant, now per-box instead of global). The locks are
+# in-process state: Arke is the single door, so single-process is single-authority.
+_backend_locks: dict[str, threading.Lock] = {}
+_locks_guard = threading.Lock()
+
+
+def _lock_for(name: str) -> threading.Lock:
+    with _locks_guard:
+        return _backend_locks.setdefault(name, threading.Lock())
+
+
+def pool_names() -> list[str]:
+    """The backends GPU POSTs dispatch across, in dispatch-preference order.
+    `render_pool.enabled` in config, filtered to known servers; absent/empty →
+    [active] — exactly v0.1's single-box behavior."""
+    pool = config.get("render_pool", "enabled", default=None) or []
+    names = [n for n in pool if n in servers()]
+    return names or [active_name()]
+
+
+def pool_busy() -> dict[str, bool]:
+    """Which pool backends are currently holding a GPU job (for /health & /servers)."""
+    return {n: _lock_for(n).locked() for n in pool_names()}
+
+
+def acquire_render_backend(*, only: str | None = None) -> str | None:
+    """Claim a backend for ONE GPU job: first free backend in pool order (or the single
+    named one, for jobs pinned to a specific box — e.g. upscale needs the active box's
+    upscaler models). Returns the claimed name, or None if everything's busy — the
+    route layer turns None into the 503 the bounce contract expects. MUST be paired
+    with release_render_backend() in a finally."""
+    for n in ([only] if only else pool_names()):
+        if n in servers() and _lock_for(n).acquire(blocking=False):
+            return n
+    return None
+
+
+def release_render_backend(name: str) -> None:
+    _lock_for(name).release()
 
 
 def switch(name: str) -> str:
@@ -67,9 +128,10 @@ def switch(name: str) -> str:
 
 def relay(upstream_path: str, *, method: str = "GET", body: bytes | None = None,
           content_type: str | None = None, query: str = "",
-          timeout: float | None = None) -> tuple[int, bytes, str]:
-    """Forward ONE request to {active}/{upstream_path} and return
-    (status, body_bytes, content_type) verbatim.
+          timeout: float | None = None, server: str | None = None) -> tuple[int, bytes, str]:
+    """Forward ONE request to {server-or-active}/{upstream_path} and return
+    (status, body_bytes, content_type) verbatim. `server` names a specific backend
+    (the dispatch path — the caller holds that backend's lock); None → active.
 
     `timeout` is the socket timeout for THIS call. GETs (info reads) pass a small
     one; POSTs pass None — a render POST blocks in the forge's global queue_lock
@@ -80,12 +142,13 @@ def relay(upstream_path: str, *, method: str = "GET", body: bytes | None = None,
     path, outcome, elapsed, and the resolved upstream URL — one grep shows all
     forge traffic through the perimeter.
     """
-    base = active_url()
+    name = server or active_name()
+    base = server_url(name)
     url = base + "/" + upstream_path.strip("/") + (f"?{query}" if query else "")
 
     def _log(outcome: str, elapsed: float):
         ts = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="milliseconds")
-        print(f"arke-req {ts} {method} {upstream_path.strip('/')} {outcome} "
+        print(f"arke-req {ts} {method} {upstream_path.strip('/')} [{name}] {outcome} "
               f"{elapsed:.2f}s {url}", file=sys.stderr)
 
     headers = {"Content-Type": content_type} if content_type else {}
@@ -104,5 +167,5 @@ def relay(upstream_path: str, *, method: str = "GET", body: bytes | None = None,
     except _TRANSIENT as e:
         _log(f"FAIL:{type(e).__name__}", _time.monotonic() - t0)
         raise UpstreamUnavailable(
-            f"render server {active_name()!r} unreachable at {base}: "
+            f"render server {name!r} unreachable at {base}: "
             f"{type(e).__name__}: {e}") from e

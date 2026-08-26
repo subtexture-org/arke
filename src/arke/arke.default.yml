@@ -20,6 +20,14 @@ render_servers:
 # is persisted into ~/.config/arke/arke.yml so it survives a restart.
 active: "clxbox"
 
+# The render POOL (v0.2): the backends GPU POSTs (txt2img/img2img) may dispatch across,
+# in preference order — first FREE backend wins, one GPU job per box at a time (the
+# per-box lock lives in Arke; this is the guard that moved out of Iris when the second
+# box arrived). Absent/empty → GPU work goes to [active] only, the v0.1 behavior.
+# Upscale (extra-single-image) always stays pinned to `active` regardless of the pool.
+# render_pool:
+#   enabled: ["clxbox", "runpod"]
+
 timeouts:
   # Socket timeout for GET passthroughs (info reads — they should answer fast).
   # POSTs get NO timeout: a render POST blocks in the forge's queue_lock until the

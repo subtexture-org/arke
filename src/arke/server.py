@@ -18,9 +18,17 @@ THE SURFACE (deliberately small, v0.1):
     GET  /health            — Arke's own liveness (does NOT probe the forge — read
                               /forge-neo/internal/ping for that, deliberately).
 
-WHAT ARKE IS NOT (v0.1): no queueing, no GPU guard, no recipe engine, no payload
-inspection. The one-GPU-job invariant and the /options family-defaults fill live in
-Iris (the sole caller) — Arke stays a dumb, honest pipe so switching stays trivial.
+THE POOL (v0.2, 2026-08-26): the ONE-GPU-JOB-PER-BOX guard moved here from Iris,
+because it belongs where backend selection happens. GPU POSTs (txt2img/img2img)
+dispatch to the first FREE backend in `render_pool.enabled`, each backend under its
+own one-job lock; all busy → Arke's own 503 (Iris relays it into the bounce-no-burn
+requeue). Upscale (extra-single-image) is a GPU job too but stays PINNED to the
+active box (upscaler model availability). No pool configured → [active], exactly
+the v0.1 single-box behavior.
+
+WHAT ARKE STILL IS NOT: no queueing, no recipe engine, no payload inspection — the
+dispatch decision reads only the PATH, never the body. The /options family-defaults
+fill stays in Iris (the sole caller).
 
 Startup: `arke start` — the single entry point, no other options or switches.
 """
@@ -47,12 +55,15 @@ def health() -> dict:
         "active": relay.active_name(),
         "active_url": relay.servers().get(relay.active_name()),
         "servers": sorted(relay.servers()),
+        "pool": relay.pool_names(),
+        "busy": relay.pool_busy(),
     }
 
 
 @app.get("/servers")
 def list_servers() -> dict:
-    return {"active": relay.active_name(), "servers": relay.servers()}
+    return {"active": relay.active_name(), "servers": relay.servers(),
+            "pool": relay.pool_names(), "busy": relay.pool_busy()}
 
 
 @app.post("/servers/active")
@@ -76,19 +87,46 @@ async def set_active(request: Request) -> Response:
                     media_type="application/json")
 
 
+# GPU-bound sdapi paths — the ONLY paths the dispatch logic looks at. Decided by PATH
+# alone (never the body — Arke stays payload-blind). txt2img/img2img may land on ANY
+# free pool backend; extra-single-image (upscale) is pinned to the active box, whose
+# upscaler models are known-present.
+_GPU_DISPATCH_PATHS = {"sdapi/v1/txt2img", "sdapi/v1/img2img"}
+_GPU_PINNED_PATHS = {"sdapi/v1/extra-single-image"}
+
+
 @app.api_route("/forge-neo/{path:path}",
                methods=["GET", "POST", "PUT", "DELETE"])
 async def forge_neo(path: str, request: Request) -> Response:
     """THE passthrough. Everything after `/forge-neo/` is the upstream path, relayed
-    verbatim to the active render server — method, query string, body, and the
-    response's status + body untouched. The relay runs in the threadpool so a render
-    POST blocking in the forge's queue_lock never freezes Arke's event loop (Arke is
-    pure HTTP — threads are safe here; there is no MLX within a mile of this repo).
+    verbatim — method, query string, body, and the response's status + body untouched.
+    GPU POSTs dispatch across the render pool (first free backend, per-box one-job
+    lock); everything else goes to the active server. The relay runs in the threadpool
+    so a render POST blocking in the forge's queue_lock never freezes Arke's event
+    loop (Arke is pure HTTP — threads are safe here; no MLX within a mile of this repo).
 
     Timeout policy: GETs (info reads) get a short socket timeout; POST/PUT/DELETE get
     NONE — a render waiting its turn in the forge's FIFO is queued, not stuck."""
     body = await request.body()
     timeout = config.get("timeouts", "read_s", default=15) if request.method == "GET" else None
+
+    # Claim a backend for GPU work. All busy → Arke's own 503 (the SECOND of only two
+    # statuses Arke originates) — Iris turns any upstream 5xx into the bounce-no-burn
+    # requeue, so "every box busy" costs the ticket nothing.
+    p = path.strip("/")
+    backend: str | None = None
+    if request.method == "POST" and p in _GPU_DISPATCH_PATHS:
+        backend = relay.acquire_render_backend()
+    elif request.method == "POST" and p in _GPU_PINNED_PATHS:
+        backend = relay.acquire_render_backend(only=relay.active_name())
+    else:
+        # non-GPU passthrough: no lock, active server (relay resolves it)
+        backend = None
+    if request.method == "POST" and p in (_GPU_DISPATCH_PATHS | _GPU_PINNED_PATHS) \
+            and backend is None:
+        return Response(json.dumps({"error": "all render backends busy",
+                                    "origin": "arke", "busy": relay.pool_busy()}),
+                        status_code=503, media_type="application/json")
     try:
         status, payload, ctype = await run_in_threadpool(
             relay.relay, path,
@@ -97,11 +135,15 @@ async def forge_neo(path: str, request: Request) -> Response:
             content_type=request.headers.get("content-type"),
             query=request.url.query,
             timeout=timeout,
+            server=backend,
         )
     except relay.UpstreamUnavailable as e:
-        # The ONLY status Arke originates: no upstream response at all.
+        # No upstream response at all — the other status Arke originates.
         return Response(json.dumps({"error": str(e), "origin": "arke"}),
                         status_code=503, media_type="application/json")
+    finally:
+        if backend is not None:
+            relay.release_render_backend(backend)
     return Response(payload, status_code=status, media_type=ctype)
 
 
