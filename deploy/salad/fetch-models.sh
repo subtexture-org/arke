@@ -20,7 +20,7 @@ SHA_VAE=a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f
 SHA_TE=54bd5144df0bbc25dd6ccadfcb826b521445a1b06ae5a42570bdd2974ca87094
 
 [ -f "$CKPT" ] || curl -fL --retry 3 -o "$CKPT" \
-    "https://civitai.red/api/download/models/3112108?type=Model&format=SafeTensor&token=${CIVITAI_TOKEN}"
+    "https://civitai.red/api/download/models/3112108?fileId=2992265&token=${CIVITAI_TOKEN}"
 
 [ -f "$VAE" ] || curl -fL --retry 3 -o "$VAE" \
     "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors"
