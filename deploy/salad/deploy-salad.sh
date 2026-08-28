@@ -26,7 +26,10 @@ curl -sS -X POST "$API" \
     "resources": {
       "cpu": 8,
       "memory": 16384,
-      "gpu_classes": ["ed563892-aacd-40f5-80b7-90c9be6c759b"]
+      "gpu_classes": [
+        "ed563892-aacd-40f5-80b7-90c9be6c759b",
+        "a5db5c50-cbcb-4596-ae80-6a0c8090d80f"
+      ]
     },
     "priority": "batch",
     "registry_authentication": {
@@ -55,7 +58,9 @@ curl -sS -X POST "$API" \
 JSON
 echo
 echo "created — access domain appears in the portal / GET of the container group"
-# NOTE: gpu_classes wants UUIDs. List them first with:
-#   curl -sS -H "Salad-Api-Key: \$SALAD_API_KEY" \
-#     https://api.salad.com/api/public/organizations/\$SALAD_ORG/gpu-classes
-# and swap in the RTX 4090 (24GB) class id. The one above is a placeholder.
+# gpu_classes (verified live 2026-08-28 against org repolex-ai):
+#   ed563892-aacd-40f5-80b7-90c9be6c759b = RTX 4090 24GB (batch $0.16/hr)
+#   a5db5c50-cbcb-4596-ae80-6a0c8090d80f = RTX 3090 24GB (batch $0.09/hr)
+# Both clear the entrypoint's 20GB VRAM guard. Re-list with:
+#   curl -sS -H "Salad-Api-Key: $SALAD_API_KEY" \
+#     https://api.salad.com/api/public/organizations/$SALAD_ORG/gpu-classes
