@@ -47,11 +47,11 @@ curl -sS -X POST "$API" \
     "server_response_timeout": 100000
   },
   "startup_probe": {
-    "http": { "path": "/sdapi/v1/options", "port": 8000, "scheme": "http" },
+    "http": { "path": "/sdapi/v1/options", "port": 8000, "scheme": "http", "headers": [] },
     "initial_delay_seconds": 60,
-    "period_seconds": 15,
+    "period_seconds": 30,
     "timeout_seconds": 10,
-    "failure_threshold": 80,
+    "failure_threshold": 20,
     "success_threshold": 1
   }
 }

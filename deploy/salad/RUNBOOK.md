@@ -8,11 +8,27 @@ Design notes and trial plan: M3RCUR14L `Soul/Exploration/salad-render-trial.md`.
 The image is ~30GB (models baked in — Salad doesn't bill cold-boot time, and
 baking keeps every token off the nodes). Building on a datacenter pod means the
 ~20GB of model downloads and the ~30GB registry push ride datacenter bandwidth,
-not a home uplink. RunPod pods have no docker daemon, so the build uses
-**buildah** with chroot isolation and vfs storage — the daemonless combination
-that works inside an unprivileged container. (Kaniko was considered and
-rejected: it unpacks the base image into the host root and snapshots `/`,
-which would wreck the build pod's own filesystem mid-build.)
+not a home uplink. RunPod pods have no docker daemon, and their runtime blocks **every** namespace
+syscall and **mknod** — so buildah/podman are dead on arrival and a chroot jail
+can't be furnished with /dev. The working recipe (proven 2026-08-28, five
+failed attempts first) is **bare kaniko**, with three hard rules:
+
+1. **Base image == the pod's own image** (see the Dockerfile FROM comment).
+   Bare kaniko unpacks the base over the live host without cleaning it; a
+   foreign base breeds a distro chimera that fails one library at a time.
+   With base==host the extraction is an identity operation — and sshd even
+   survives, so the pod stays reachable between attempts.
+2. **Sweep between reruns**: `rm -rf /app /entrypoint.sh` — a failed run's
+   build artifacts poison the next one (git clone refuses, etc.).
+3. **OOM-safe snapshot flags**: `--snapshot-mode=redo --compressed-caching=false`
+   and NO `--single-snapshot` — the single 30GB snapshot blows through the
+   pod's 31GB cgroup memory cap (the kernel kills kaniko silently at the
+   very last step).
+
+Log everything to `/proc/1/fd/1` (tee) so `runpodctl pod logs` works as the
+watch channel even if sshd dies — silent failure on a blind pod cost 100
+minutes once. Gate any log-grep on a per-run marker; old runs' FAILED lines
+persist in the container log.
 
 ## Build steps (pod-side)
 
