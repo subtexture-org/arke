@@ -31,7 +31,7 @@ WORKDIR /app/forge-neo
 # cu128 torch (no-op if the base already satisfies it), then forge's pinned
 # requirements. launch.py re-verifies at first boot and skips what's present.
 RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cu128 \
-    && pip install --no-cache-dir -r requirements_versions.txt
+    && pip install --no-cache-dir -r requirements.txt
 
 # Models: baked from the build context, hashes already verified pod-side.
 COPY models/checkpoint/anatomyKrea2_turboV2FP8.safetensors models/Stable-diffusion/
