@@ -1,4 +1,5 @@
 {
+    "VERSION_UID": "PY313",
     "sd_model_checkpoint": "anatomyKrea2_turboV2FP8.safetensors",
     "forge_preset": "krea",
     "CLIP_stop_at_last_layers": 2,
