@@ -1,17 +1,23 @@
 # salad-forge — forge-neo + Krea2 V2 models, baked, for SaladCloud nodes.
-# Build happens on a throwaway RunPod pod with kaniko (see RUNBOOK.md).
-# The build context must already contain a models/ dir (downloaded + SHA-verified
-# by fetch-models.sh) so no tokens ever enter a layer.
+# Build happens on a throwaway RunPod pod with bare kaniko (see RUNBOOK.md).
+#
+# CRITICAL: the base image is THE SAME image the build pod runs. Bare kaniko
+# unpacks the base over the pod's live filesystem without cleaning it first;
+# with a foreign base (debian-on-ubuntu) the leftover host files form a
+# chimera that fails one library at a time (measured: dpkg statoverride, then
+# glibc 2.36-vs-2.38). Base == host makes the extraction an identity
+# operation and the whole failure class vanishes. If the pod image changes,
+# change this FROM to match it.
 #
 # Everything identifying is deliberately absent: neutral names, no env vars
 # carrying account info, only public code and public model weights inside.
 
-FROM python:3.11-slim-bookworm
+FROM runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404
 
 # socat bridges Salad's IPv6-only gateway to forge's IPv4 bind (the one
 # integration landmine — see Soul/Exploration/salad-render-trial.md).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        git socat curl ca-certificates libgl1 libglib2.0-0 \
+        socat libgl1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -22,9 +28,8 @@ RUN git clone https://github.com/Haoming02/sd-webui-forge-classic.git forge-neo 
 
 WORKDIR /app/forge-neo
 
-# Torch first (cu128 wheels bundle the CUDA runtime; host driver comes from the
-# Salad node), then forge's own pinned requirements. launch.py verifies deps at
-# first boot and skips what's already present, so runtime prepare is a no-op.
+# cu128 torch (no-op if the base already satisfies it), then forge's pinned
+# requirements. launch.py re-verifies at first boot and skips what's present.
 RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cu128 \
     && pip install --no-cache-dir -r requirements_versions.txt
 
