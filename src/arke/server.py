@@ -87,12 +87,27 @@ async def set_active(request: Request) -> Response:
                     media_type="application/json")
 
 
-# GPU-bound sdapi paths — the ONLY paths the dispatch logic looks at. Decided by PATH
-# alone (never the body — Arke stays payload-blind). txt2img/img2img may land on ANY
-# free pool backend; extra-single-image (upscale) is pinned to the active box, whose
-# upscaler models are known-present.
+# GPU-bound sdapi paths — the ONLY paths the dispatch logic looks at. Dispatch is
+# decided by PATH, with ONE amendment to the original payload-blind rule (2026-08-29):
+# when the pool contains a server with a `render_server_limits.<name>.max_batch` cap
+# (a gateway-fronted backend whose ingress hard-caps request duration — Salad's
+# gateway maxes at 100s), the job's image count (batch_size × n_iter) is read from
+# the body so capped servers are skipped for jobs that cannot fit. The body is never
+# modified, and uncapped pools never have their payloads read at all.
+# txt2img/img2img may land on ANY eligible free pool backend; extra-single-image
+# (upscale) is pinned to the active box, whose upscaler models are known-present.
 _GPU_DISPATCH_PATHS = {"sdapi/v1/txt2img", "sdapi/v1/img2img"}
 _GPU_PINNED_PATHS = {"sdapi/v1/extra-single-image"}
+
+
+def _job_images(body: bytes) -> int | None:
+    """batch_size × n_iter from a GPU POST body — how many images the job asks for.
+    None on unparseable body (an unsized job never lands on a capped server)."""
+    try:
+        d = json.loads(body or b"{}")
+        return int(d.get("batch_size", 1) or 1) * int(d.get("n_iter", 1) or 1)
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return None
 
 
 @app.api_route("/forge-neo/{path:path}",
@@ -116,7 +131,10 @@ async def forge_neo(path: str, request: Request) -> Response:
     p = path.strip("/")
     backend: str | None = None
     if request.method == "POST" and p in _GPU_DISPATCH_PATHS:
-        backend = relay.acquire_render_backend()
+        pool_has_caps = any(relay.server_max_batch(n) is not None
+                            for n in relay.pool_names())
+        backend = relay.acquire_render_backend(
+            images=_job_images(body) if pool_has_caps else None)
     elif request.method == "POST" and p in _GPU_PINNED_PATHS:
         backend = relay.acquire_render_backend(only=relay.active_name())
     else:

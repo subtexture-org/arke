@@ -35,6 +35,14 @@ active: "clxbox"
 #   salad-1:
 #     Salad-Api-Key: "<org api key>"
 
+# Per-server capacity limits. max_batch = the most images (batch_size × n_iter)
+# one request may ask of that server; jobs over the cap dispatch elsewhere. For
+# gateway-fronted backends whose ingress hard-caps request duration (Salad: 100s
+# max, fixed at group creation) — a slow node can only answer small jobs in time.
+# render_server_limits:
+#   salad-1:
+#     max_batch: 1
+
 timeouts:
   # Socket timeout for GET passthroughs (info reads — they should answer fast).
   # POSTs get NO timeout: a render POST blocks in the forge's queue_lock until the

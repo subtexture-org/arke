@@ -105,14 +105,32 @@ def pool_busy() -> dict[str, bool]:
     return {n: _lock_for(n).locked() for n in pool_names()}
 
 
-def acquire_render_backend(*, only: str | None = None) -> str | None:
+def server_max_batch(name: str):
+    """Per-server capacity limit: `render_server_limits.<name>.max_batch` — the most
+    images ONE request may ask of this backend. None = unlimited. Exists for
+    gateway-fronted backends whose ingress hard-caps request duration (Salad's
+    gateway maxes at 100s; a 65s/image node can never answer a batch in time)."""
+    v = config.get("render_server_limits", name, "max_batch", default=None)
+    return int(v) if v is not None else None
+
+
+def acquire_render_backend(*, only: str | None = None,
+                           images: int | None = None) -> str | None:
     """Claim a backend for ONE GPU job: first free backend in pool order (or the single
     named one, for jobs pinned to a specific box — e.g. upscale needs the active box's
-    upscaler models). Returns the claimed name, or None if everything's busy — the
-    route layer turns None into the 503 the bounce contract expects. MUST be paired
-    with release_render_backend() in a finally."""
+    upscaler models). `images` is the job's image count (batch_size × n_iter) when the
+    caller knows it; a backend with a max_batch limit is SKIPPED when the job exceeds
+    it — or when the count is unknown (never hand an unsized job to a capped box).
+    Returns the claimed name, or None if everything's busy/ineligible — the route
+    layer turns None into the 503 the bounce contract expects. MUST be paired with
+    release_render_backend() in a finally."""
     for n in ([only] if only else pool_names()):
-        if n in servers() and _lock_for(n).acquire(blocking=False):
+        if n not in servers():
+            continue
+        limit = server_max_batch(n)
+        if limit is not None and (images is None or images > limit):
+            continue
+        if _lock_for(n).acquire(blocking=False):
             return n
     return None
 
