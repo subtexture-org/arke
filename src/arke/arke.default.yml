@@ -28,6 +28,13 @@ active: "clxbox"
 # render_pool:
 #   enabled: ["clxbox", "runpod"]
 
+# Extra request headers per NAMED server — how a gateway-fronted backend gets its
+# auth (e.g. SaladCloud's Container Gateway wants Salad-Api-Key). Sent only to
+# that server, on every relay to it; servers not listed get none.
+# render_server_headers:
+#   salad-1:
+#     Salad-Api-Key: "<org api key>"
+
 timeouts:
   # Socket timeout for GET passthroughs (info reads — they should answer fast).
   # POSTs get NO timeout: a render POST blocks in the forge's queue_lock until the

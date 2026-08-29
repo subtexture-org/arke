@@ -69,6 +69,13 @@ def active_url() -> str:
     return server_url(active_name())
 
 
+def server_headers(name: str) -> dict[str, str]:
+    """Extra request headers for a NAMED server (`render_server_headers.<name>` in
+    config) — how a gateway-fronted backend gets its auth (e.g. Salad-Api-Key).
+    Empty for servers that need none; never sent to any other server."""
+    return dict(config.get("render_server_headers", name, default={}) or {})
+
+
 # ── the render pool: per-backend one-job locks (the guard that moved from Iris) ──
 #
 # One lock per named backend, created on first touch. A GPU POST holds its backend's
@@ -152,6 +159,7 @@ def relay(upstream_path: str, *, method: str = "GET", body: bytes | None = None,
               f"{elapsed:.2f}s {url}", file=sys.stderr)
 
     headers = {"Content-Type": content_type} if content_type else {}
+    headers.update(server_headers(name))
     req = urllib.request.Request(url, data=body, method=method, headers=headers)
     t0 = _time.monotonic()
     try:
