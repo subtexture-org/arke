@@ -105,6 +105,34 @@ def pool_busy() -> dict[str, bool]:
     return {n: _lock_for(n).locked() for n in pool_names()}
 
 
+def pool_ceiling() -> dict:
+    """How many GPU jobs the pool can ACTUALLY hold right now, and how many it is
+    holding — the numbers a refusal should carry so one bounce teaches a caller our
+    real size instead of just "not now".
+
+    Deliberately the same field names Iris puts in an `admission` refusal
+    (max_in_flight / current_in_flight), so a caller reads ONE pair of names whether
+    the ceiling it hit was Iris's admission limit or the fleet's real machine count.
+
+    max_in_flight is per DOOR, not per name: a door with a live probe contributes
+    the smaller of its name count and its ready-machine count, so a Salad group with
+    two names and one surviving replica correctly reports 1. A door with no probe
+    (or a stale one) contributes its name count — unchanged from before probes
+    existed."""
+    seen: set[str] = set()
+    ceiling = 0
+    for n in pool_names():
+        url = servers().get(n, "").rstrip("/") or n
+        if url in seen:
+            continue
+        seen.add(url)
+        members = door_members(n)
+        ready = door_capacity(n)
+        ceiling += len(members) if ready is None else min(len(members), ready)
+    return {"max_in_flight": ceiling,
+            "current_in_flight": sum(1 for v in pool_busy().values() if v)}
+
+
 def server_max_batch(name: str):
     """Per-server capacity limit: `render_server_limits.<name>.max_batch` — the most
     images ONE request may ask of this backend. None = unlimited. Exists for
@@ -112,6 +140,38 @@ def server_max_batch(name: str):
     gateway maxes at 100s; a 65s/image node can never answer a batch in time)."""
     v = config.get("render_server_limits", name, "max_batch", default=None)
     return int(v) if v is not None else None
+
+
+def door_members(name: str) -> list[str]:
+    """Every pool backend sharing this one's upstream url — its SHARED DOOR.
+
+    Usually just [name]: one name, one box, and the name is an honest claim about
+    capacity. It is a longer list only for a gateway-fronted provider, where several
+    names deliberately point at one address (salad-1..salad-5 in arke.yml) because
+    that is the only way to keep several jobs in the air behind a single url."""
+    url = servers().get(name, "").rstrip("/")
+    if not url:
+        return [name]
+    return [n for n in pool_names() if servers().get(n, "").rstrip("/") == url]
+
+
+def door_capacity(name: str) -> int | None:
+    """Machines actually ready behind this backend's shared door, or None when we
+    have no probe / no fresh reading. None means UNKNOWN and the caller must fall
+    back to the name count — it never means zero."""
+    from . import capacity  # local import: capacity imports relay, not the reverse
+
+    url = servers().get(name, "").rstrip("/")
+    return capacity.capacity_for_url(url) if url else None
+
+
+# Dispatch decisions are serialized. The check "does this door have a machine
+# spare?" and the lock acquisition that consumes that machine MUST be one
+# indivisible step — otherwise two threads both read "1 free" and both claim it,
+# which is precisely the two-jobs-on-one-node bug this guard exists to prevent.
+# Cheap to hold: every acquire below is non-blocking, so this is a few microseconds
+# of bookkeeping, never the render itself.
+_dispatch_guard = threading.Lock()
 
 
 def acquire_render_backend(*, only: str | None = None,
@@ -123,15 +183,31 @@ def acquire_render_backend(*, only: str | None = None,
     it — or when the count is unknown (never hand an unsized job to a capped box).
     Returns the claimed name, or None if everything's busy/ineligible — the route
     layer turns None into the 503 the bounce contract expects. MUST be paired with
-    release_render_backend() in a finally."""
-    for n in ([only] if only else pool_names()):
-        if n not in servers():
-            continue
-        limit = server_max_batch(n)
-        if limit is not None and (images is None or images > limit):
-            continue
-        if _lock_for(n).acquire(blocking=False):
-            return n
+    release_render_backend() in a finally.
+
+    LIVE-CAPACITY GUARD (2026-08-30). A free lock used to be sufficient proof that a
+    box was available. It is not, once several names share one url: when a Salad
+    replica dies its names stay free, so this function would hand out two concurrent
+    jobs, the gateway would put both on the one surviving node, and both would die on
+    the ~125s wall at roughly double their normal time. That is what 24 of 29
+    same-second paired gateway kills were on the night of 2026-08-30. So a name is
+    now skipped when its shared door already has as many jobs in flight as the
+    provider says it has ready machines. UNKNOWN capacity changes nothing — see
+    arke.capacity for why unknown must never collapse into zero."""
+    with _dispatch_guard:
+        for n in ([only] if only else pool_names()):
+            if n not in servers():
+                continue
+            limit = server_max_batch(n)
+            if limit is not None and (images is None or images > limit):
+                continue
+            ready = door_capacity(n)
+            if ready is not None:
+                in_flight = sum(1 for m in door_members(n) if _lock_for(m).locked())
+                if in_flight >= ready:
+                    continue          # door is at its real machine count, not its name count
+            if _lock_for(n).acquire(blocking=False):
+                return n
     return None
 
 

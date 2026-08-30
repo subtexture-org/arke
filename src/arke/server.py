@@ -40,15 +40,24 @@ import sys
 from fastapi import FastAPI, Request, Response
 from fastapi.concurrency import run_in_threadpool
 
-from . import config, relay
+from . import capacity, config, relay
 
 app = FastAPI(title="arke", docs_url=None, redoc_url=None)
+
+
+@app.on_event("startup")
+def _start_capacity_probes() -> None:
+    """Begin asking the providers how many machines are really behind their shared
+    doors. Background thread, never on the render path — see arke.capacity."""
+    capacity.start()
 
 
 @app.get("/health")
 def health() -> dict:
     """Arke's own liveness + current pointing. Local state only — never touches the
-    forge (a health check that probes upstream turns monitoring into traffic)."""
+    forge (a health check that probes upstream turns monitoring into traffic).
+    `capacity` is the exception that proves it: those readings come from a provider
+    CONTROL PLANE on its own schedule, so reporting them costs no forge traffic."""
     return {
         "ok": True,
         "service": "arke",
@@ -57,13 +66,15 @@ def health() -> dict:
         "servers": sorted(relay.servers()),
         "pool": relay.pool_names(),
         "busy": relay.pool_busy(),
+        "capacity": capacity.snapshot(),
     }
 
 
 @app.get("/servers")
 def list_servers() -> dict:
     return {"active": relay.active_name(), "servers": relay.servers(),
-            "pool": relay.pool_names(), "busy": relay.pool_busy()}
+            "pool": relay.pool_names(), "busy": relay.pool_busy(),
+            "capacity": capacity.snapshot()}
 
 
 @app.post("/servers/active")
@@ -142,8 +153,22 @@ async def forge_neo(path: str, request: Request) -> Response:
         backend = None
     if request.method == "POST" and p in (_GPU_DISPATCH_PATHS | _GPU_PINNED_PATHS) \
             and backend is None:
+        # reason=BUSY, never "down" (@nomia, 2026-08-29): every box in the pool is
+        # healthy and working. A saturated fleet reporting "down" several times a
+        # minute is how the word stops meaning anything — and the day something IS
+        # down it would look identical to a busy Tuesday. Iris relays this value
+        # verbatim into its own 503 so callers can assert on it.
+        #
+        # `fleet` carries the CEILING (2026-08-30). Iris's admission refusal has
+        # always said how big it is; Arke's said only "not now", so a caller that
+        # kept hitting the fleet ceiling rather than the admission ceiling learned
+        # nothing from being refused — ~90 uninformative bounces an hour. Same field
+        # names as Iris's admission block on purpose: one pair to read, whichever
+        # ceiling you hit.
         return Response(json.dumps({"error": "all render backends busy",
-                                    "origin": "arke", "busy": relay.pool_busy()}),
+                                    "origin": "arke", "reason": "busy",
+                                    "busy": relay.pool_busy(),
+                                    "fleet": relay.pool_ceiling()}),
                         status_code=503, media_type="application/json")
     try:
         status, payload, ctype = await run_in_threadpool(
@@ -156,8 +181,10 @@ async def forge_neo(path: str, request: Request) -> Response:
             server=backend,
         )
     except relay.UpstreamUnavailable as e:
-        # No upstream response at all — the other status Arke originates.
-        return Response(json.dumps({"error": str(e), "origin": "arke"}),
+        # No upstream response at all — the other status Arke originates. This one
+        # genuinely IS down: the chosen box did not answer.
+        return Response(json.dumps({"error": str(e), "origin": "arke",
+                                    "reason": "backend_down"}),
                         status_code=503, media_type="application/json")
     finally:
         if backend is not None:
