@@ -117,8 +117,26 @@ only lock. `socat` forwarded everything. And the org key is the billing key.
 
 ## Build
 
-Same kaniko recipe as v2 (above), base image unchanged. Tag `v2.2-f27709a4`.
-The two new binaries are static; nginx + gettext-base come from apt.
+v2.2 is LAYERED on the pushed v2.1 image (`Dockerfile.layered`): only nginx,
+gettext-base, tailscale, the allowlist, the entrypoint and config.json are new.
+No model download, no 26 GB re-bake, and the push is one layer (base layers go
+by reference). Tag `v2.2-f27709a4`.
+
+Do it on a pod, not the Mac (2026-09-03: a local `docker build` filled the Mac's
+disk — Docker.raw grew to 104 GB — and the retry pulled at 2.8 MB/s):
+
+1. RunPod pod, image `runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404` (the base
+   the whole chain sits on — rule 1 still holds), 150 GB container disk, any cheap
+   GPU (CPU pods cap the container disk at 30 GB). ~$0.27/h.
+2. `scp Dockerfile.layered nginx.conf.template entrypoint.sh config.json` →
+   `/workspace/ctx/`, and `build-pod-kaniko.sh` → `/workspace/`.
+3. `DOCKERHUB_USER=<u> DOCKERHUB_TOKEN=<t> IMAGE_TAG=<u>/salad-forge:v2.2-f27709a4
+   nohup /workspace/build-pod-kaniko.sh > /workspace/kaniko.log 2>&1 &`
+   The script fetches crane + the kaniko executor, writes a one-shot docker
+   config, builds with the OOM-safe flags, pushes, and deletes the credential.
+4. Terminate the pod.
+
+`build-pod.sh` (buildah) is kept as history only — buildah cannot run on RunPod.
 
 ## Cutover (when the fleet is quiet)
 

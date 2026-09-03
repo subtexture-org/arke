@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# HISTORY ONLY (2026-09-03): buildah cannot run on RunPod pods (no user namespaces).
+# Use build-pod-kaniko.sh. Kept so the v2 record stays readable.
 # Runs ON the throwaway RunPod build pod, from /workspace/salad.
 # Builds the salad-forge image with buildah (chroot isolation + vfs storage —
 # the combination that works inside an unprivileged container) and pushes it

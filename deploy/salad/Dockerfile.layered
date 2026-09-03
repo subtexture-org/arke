@@ -1,0 +1,19 @@
+# salad-forge v2.2 — layered on the shipped v2.1 image (models, forge, torch all
+# already baked) so the build is small and local: only nginx, envsubst, tailscale,
+# the allowlist and the new entrypoint are new layers. See deploy/salad/Dockerfile
+# for the from-scratch recipe; this is the same result minus a 26GB re-bake.
+FROM docker.io/goodlux/salad-forge:v2.1-f27709a4
+ARG TAILSCALE_VERSION=1.102.3
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        nginx gettext-base ca-certificates curl \
+    && apt-get purge -y socat || true \
+    && curl -fsSL "https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VERSION}_amd64.tgz" | tar -xz -C /tmp \
+    && install -m 0755 /tmp/tailscale_${TAILSCALE_VERSION}_amd64/tailscale  /usr/local/bin/tailscale \
+    && install -m 0755 /tmp/tailscale_${TAILSCALE_VERSION}_amd64/tailscaled /usr/local/bin/tailscaled \
+    && rm -rf /tmp/tailscale_* /var/lib/apt/lists/*
+COPY config.json /app/forge-neo/config.json
+COPY nginx.conf.template /etc/nginx/forge.conf.template
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh && nginx -v
+EXPOSE 8000
+ENTRYPOINT ["/entrypoint.sh"]
