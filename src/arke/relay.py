@@ -303,6 +303,15 @@ def acquire_reshaped(images: int) -> tuple[str, int, int] | None:
         candidates = [(server_max_batch(n) or 0, i, n) for i, n in enumerate(pool_names())
                       if n in servers() and server_max_batch(n) is not None]
         for cap, _, n in sorted(candidates, key=lambda c: (-c[0], c[1])):
+            # SAME capacity gate as acquire_render_backend (2026-09-03, found live):
+            # without it this path handed out all five s3-* names while Salad had
+            # three machines — the gateway stacked two jobs on one box and both
+            # died at its 125 s wall. Seven 524s in six minutes. A name is not a card.
+            ready = door_capacity(n)
+            if ready is not None:
+                in_flight = sum(1 for m in door_members(n) if _lock_for(m).locked())
+                if in_flight >= ready:
+                    continue
             if _lock_for(n).acquire(blocking=False):
                 bs, it = shape_for(images, cap)
                 return n, bs, it

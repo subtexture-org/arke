@@ -194,3 +194,21 @@ def test_reshape_when_exact_fit_card_is_busy(monkeypatch):
         relay._lock_for("s3-1").release()
     finally:
         relay._lock_for("clxbox").release()
+
+
+def test_reshape_honors_door_capacity(monkeypatch):
+    """Five names, one gateway, capacity probe says 1 machine ready: reshape may hand
+    out ONE of them, not two — stacking behind the gateway is the 125 s death."""
+    from arke import relay
+    names = ["s3-1", "s3-2"]
+    monkeypatch.setattr(relay, "pool_names", lambda: names)
+    monkeypatch.setattr(relay, "servers", lambda: {n: "http://g" for n in names})
+    monkeypatch.setattr(relay, "server_max_batch", lambda n: 3)
+    monkeypatch.setattr(relay, "door_capacity", lambda n: 1)
+    monkeypatch.setattr(relay, "door_members", lambda n: names)
+    first = relay.acquire_reshaped(4)
+    try:
+        assert first is not None and first[0] in names
+        assert relay.acquire_reshaped(4) is None       # the one real machine is taken
+    finally:
+        relay._lock_for(first[0]).release()
