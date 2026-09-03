@@ -212,15 +212,21 @@ async def forge_neo(path: str, request: Request) -> Response:
         # nothing from being refused — ~90 uninformative bounces an hour. Same field
         # names as Iris's admission block on purpose: one pair to read, whichever
         # ceiling you hit.
+        # `scope` (@nomia, 2026-09-03): is this refusal about THIS ROW ("request" —
+        # retrying the same job will not help; split it or park it) or about the
+        # FLEET ("fleet" — try again shortly, nothing is wrong with the job)? Horae
+        # reads scope before its word list, so a new reason word can never be
+        # mis-sorted as long as it carries its scope. oversize is the only
+        # request-scoped word today.
         if oversize:
             # The job cannot be staged as-is on ANY pool backend and reshaping is off:
             # a distinct word, so Horae can split the flight instead of retrying.
             return Response(json.dumps({"error": "job exceeds every backend's max_batch",
-                                        "origin": "arke", "reason": "oversize",
+                                        "origin": "arke", "reason": "oversize", "scope": "request",
                                         "capacity_by_class": relay.pool_by_cap()}),
                             status_code=503, media_type="application/json")
         return Response(json.dumps({"error": "all render backends busy",
-                                    "origin": "arke", "reason": "busy",
+                                    "origin": "arke", "reason": "busy", "scope": "fleet",
                                     "busy": relay.pool_busy(),
                                     "fleet": relay.pool_ceiling(),
                                     "capacity_by_class": relay.pool_by_cap()}),
@@ -239,7 +245,7 @@ async def forge_neo(path: str, request: Request) -> Response:
         # No upstream response at all — the other status Arke originates. This one
         # genuinely IS down: the chosen box did not answer.
         return Response(json.dumps({"error": str(e), "origin": "arke",
-                                    "reason": "backend_down"}),
+                                    "reason": "backend_down", "scope": "fleet"}),
                         status_code=503, media_type="application/json")
     finally:
         if backend is not None:
