@@ -52,6 +52,19 @@ def _start_capacity_probes() -> None:
     capacity.start()
 
 
+@app.on_event("startup")
+def _start_discovery() -> None:
+    """Find tagged forge nodes on the tailnet — arke.discovery. Background thread,
+    never on the render path; idles when render_discovery is unconfigured."""
+    from . import discovery
+    discovery.start()
+
+
+def _discovered() -> dict:
+    from . import discovery
+    return discovery.snapshot()
+
+
 @app.get("/health")
 def health() -> dict:
     """Arke's own liveness + current pointing. Local state only — never touches the
@@ -67,6 +80,7 @@ def health() -> dict:
         "pool": relay.pool_names(),
         "busy": relay.pool_busy(),
         "capacity": capacity.snapshot(),
+        "discovered": _discovered(),
     }
 
 
@@ -74,7 +88,7 @@ def health() -> dict:
 def list_servers() -> dict:
     return {"active": relay.active_name(), "servers": relay.servers(),
             "pool": relay.pool_names(), "busy": relay.pool_busy(),
-            "capacity": capacity.snapshot()}
+            "capacity": capacity.snapshot(), "discovered": _discovered()}
 
 
 @app.post("/servers/active")

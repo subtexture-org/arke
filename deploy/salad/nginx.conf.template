@@ -1,0 +1,59 @@
+# salad-forge v2.2 — the node's ONLY listener on :8000. Rendered from this template
+# at boot (envsubst) so the forge credential for /healthz never lives in the image.
+#
+# WHAT THIS IS FOR (audit 2026-09-02): the v2.1 container forwarded :8000 straight
+# to forge with socat, so anyone past the Salad gateway had the whole Gradio UI,
+# /docs, /config, /internal/sysinfo, every script, and a WRITABLE /options. This
+# proxy passes exactly the seven paths Iris/Arke use — the SCOPES table in
+# iris/neoforge_proxy.py — with the method each needs, and 404s everything else.
+# /options is read-only from outside: the recipe is read here, never set here.
+#
+# Forge itself binds 127.0.0.1:7860 and requires --api-auth; Arke sends the Basic
+# header on every call. /healthz is the one path that injects that header itself, so
+# Salad's startup probe (which cannot carry a secret) still gets a true answer:
+# 200 only when forge's /internal/ping answers — the model process is up.
+
+worker_processes 1;
+pid /tmp/nginx.pid;
+error_log /dev/stderr warn;
+
+events { worker_connections 64; }
+
+http {
+    access_log /dev/stdout;
+    client_max_body_size 64m;          # img2img / upscale carry a PNG in the body
+    proxy_http_version 1.1;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 900s;           # a render blocks in forge's queue until done
+    proxy_send_timeout 900s;
+    proxy_buffering off;
+    proxy_request_buffering off;
+
+    upstream forge { server 127.0.0.1:7860; }
+
+    server {
+        listen 8000;
+        listen [::]:8000;
+
+        # ── GPU work (POST) ────────────────────────────────────────────────
+        location = /sdapi/v1/txt2img            { limit_except POST { deny all; } proxy_pass http://forge; }
+        location = /sdapi/v1/img2img            { limit_except POST { deny all; } proxy_pass http://forge; }
+        location = /sdapi/v1/extra-single-image { limit_except POST { deny all; } proxy_pass http://forge; }
+
+        # ── reads (GET only; /options is NOT settable from outside) ────────
+        location = /sdapi/v1/options            { limit_except GET  { deny all; } proxy_pass http://forge; }
+        location = /sdapi/v1/sd-models          { limit_except GET  { deny all; } proxy_pass http://forge; }
+        location = /sdapi/v1/loras              { limit_except GET  { deny all; } proxy_pass http://forge; }
+        location = /internal/ping               { limit_except GET  { deny all; } proxy_pass http://forge; }
+
+        # ── liveness for Salad's probe and Arke's discovery ────────────────
+        location = /healthz {
+            limit_except GET { deny all; }
+            proxy_set_header Authorization "Basic ${FORGE_API_AUTH_B64}";
+            proxy_pass http://forge/internal/ping;
+        }
+
+        # ── everything else does not exist ─────────────────────────────────
+        location / { return 404 '{"detail":"not found"}'; }
+    }
+}

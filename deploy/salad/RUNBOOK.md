@@ -70,3 +70,74 @@ persist in the container log.
 Count over a real day, then a week: node reallocations, renders lost to churn
 (should equal requeues, not failures), effective cost per render vs the
 $0.0050 RunPod baseline, and time-to-serving after each reallocation.
+
+
+---
+
+# v2.2 — locked down, on the tailnet (2026-09-02, built; NOT yet deployed)
+
+## Why
+
+Audit of a live v2.1 node WITH the gateway key (2026-09-02): the whole Gradio UI
+(`/`), `/docs`, `/config`, `/internal/sysinfo` (platform + paths), every script,
+and a **writable** `/sdapi/v1/options` — anyone holding the org key could change
+the checkpoint or output dirs. `/file=` was path-restricted (403); that was the
+only lock. `socat` forwarded everything. And the org key is the billing key.
+
+## What v2.2 changes on the node
+
+| v2.1 | v2.2 |
+|---|---|
+| socat :8000 → forge, everything | nginx :8000, **seven paths** (`nginx.conf.template`), 404 the rest; `/options` GET-only |
+| forge `--listen` (all interfaces) | forge `--server-name 127.0.0.1`, loopback only |
+| no API credential | forge `--api-auth user:pass`; Arke sends Basic on every call |
+| Salad Container Gateway, public hostname, org key | **no gateway**; node joins the tailnet (`tailscaled --tun=userspace-networking`), Arke addresses it by tailnet IP over WireGuard |
+| 5 names → 1 gateway, capacity probe against api.salad.com | each node is its own name (`forge-<SALAD_MACHINE_ID>`); Arke discovers by tag (`arke.discovery`) |
+| 125 s gateway wall | none — it was the gateway's timeout |
+
+## One-time setup (Rob, Tailscale admin console)
+
+1. **Tag owner.** In the ACL policy: `"tagOwners": {"tag:forge": ["autogroup:admin"]}`.
+2. **ACL.** Forge nodes must accept from the Mac and reach nothing:
+   ```
+   "acls": [
+     {"action": "accept", "src": ["autogroup:member"], "dst": ["tag:forge:8000"]},
+     ...your existing rules...
+   ]
+   ```
+   Nothing grants `src: tag:forge`, so a node cannot reach the Mac or each other.
+3. **Auth key.** Settings → Keys → Generate: **Reusable**, **Ephemeral** (a node
+   that goes offline is removed automatically — Salad churn cleans itself up),
+   **Pre-authorized**, **Tags: tag:forge**, expiry 90 days. This is `TS_AUTHKEY`.
+4. **Forge credential.** `FORGE_API_AUTH=forge:$(openssl rand -hex 16)`. Goes on the
+   Salad group as an env var AND in `~/.config/arke/arke.yml` under
+   `render_discovery.tailscale.api_auth` (plain `user:pass`; Arke builds the header).
+5. **The Mac.** `tailscale up` (the CLI is installed at `/opt/homebrew/bin/tailscale`,
+   the daemon was not running on 2026-09-02). Arke shells out to it.
+
+## Build
+
+Same kaniko recipe as v2 (above), base image unchanged. Tag `v2.2-f27709a4`.
+The two new binaries are static; nginx + gettext-base come from apt.
+
+## Cutover (when the fleet is quiet)
+
+1. `arke.yml`: add the `render_discovery.tailscale` block (see `arke.default.yml`).
+   Leave the existing `s3-*`/probe entries in place — both groups serve during the switch.
+2. Restart Arke; `/health` gains a `discovered` block (empty until nodes appear).
+3. `./deploy-salad.sh` with the env above → `GROUP_NAME=salad-forge-6`.
+4. Watch `tailscale status` for `forge-*` peers, then Arke `/health .discovered`:
+   a node flips `ready: true` when its `/healthz` answers (forge loaded, ~2 min
+   after the image pull). Arke starts dispatching to it on the next flight.
+5. Warm each node once (`POST /sdapi/v1/txt2img`, batch 1, with the Basic header,
+   straight at `http://<tailnet-ip>:8000`) — the cold first render still costs ~16 s.
+6. Delete the old gateway group; remove `s3-*` and `render_capacity_probes` from
+   `arke.yml`; restart Arke. Rotate the Salad org key (it has been in `arke.yml`
+   and on the wire since August); it is no longer needed on the render path.
+
+## What stays true
+
+The pixels still render on a stranger's GPU. TLS-to-the-node does not change that;
+only clxbox is inside the walls. `max_batch` stays 3 for this class list — add the
+laptop class only with `max_batch_by_tag: {"tag:forge-laptop": 2}` and a second
+auth key carrying that tag.

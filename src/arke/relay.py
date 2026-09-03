@@ -48,7 +48,11 @@ class UpstreamUnavailable(Exception):
 
 
 def servers() -> dict[str, str]:
-    return dict(config.get("render_servers", default={}) or {})
+    """Every render server Arke can address: the static `render_servers` from
+    arke.yml plus whatever arke.discovery has found READY on the tailnet. A static
+    name wins a clash — the file is the operator's word, the tailnet is the fleet's."""
+    from . import discovery  # local: discovery imports config only, never relay
+    return {**discovery.servers(), **(config.get("render_servers", default={}) or {})}
 
 
 def active_name() -> str:
@@ -72,8 +76,13 @@ def active_url() -> str:
 def server_headers(name: str) -> dict[str, str]:
     """Extra request headers for a NAMED server (`render_server_headers.<name>` in
     config) — how a gateway-fronted backend gets its auth (e.g. Salad-Api-Key).
-    Empty for servers that need none; never sent to any other server."""
-    return dict(config.get("render_server_headers", name, default={}) or {})
+    Empty for servers that need none; never sent to any other server. A DISCOVERED
+    node carries the discovery credential instead (forge --api-auth, as Basic)."""
+    from . import discovery
+    own = dict(config.get("render_server_headers", name, default={}) or {})
+    if own or not discovery.is_discovered(name):
+        return own
+    return discovery.headers()
 
 
 # ── the render pool: per-backend one-job locks (the guard that moved from Iris) ──
@@ -95,8 +104,14 @@ def pool_names() -> list[str]:
     """The backends GPU POSTs dispatch across, in dispatch-preference order.
     `render_pool.enabled` in config, filtered to known servers; absent/empty →
     [active] — exactly v0.1's single-box behavior."""
+    from . import discovery
     pool = config.get("render_pool", "enabled", default=None) or []
-    names = [n for n in pool if n in servers()]
+    known = servers()
+    names = [n for n in pool if n in known]
+    if discovery.pool_enabled():
+        # Discovered nodes join AFTER the static pool: the operator's boxes keep
+        # first refusal, the fleet takes the overflow. Each is one honest name.
+        names += [n for n in discovery.servers() if n not in names]
     return names or [active_name()]
 
 
@@ -139,7 +154,10 @@ def server_max_batch(name: str):
     gateway-fronted backends whose ingress hard-caps request duration (Salad's
     gateway maxes at 100s; a 65s/image node can never answer a batch in time)."""
     v = config.get("render_server_limits", name, "max_batch", default=None)
-    return int(v) if v is not None else None
+    if v is not None:
+        return int(v)
+    from . import discovery
+    return discovery.max_batch_for(name) if discovery.is_discovered(name) else None
 
 
 def door_members(name: str) -> list[str]:

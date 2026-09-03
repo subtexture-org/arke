@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
-# salad-forge entrypoint: VRAM guard -> IPv6 shim -> forge.
+# salad-forge v2.2 entrypoint — VRAM guard, tailnet join, allowlisting proxy, forge.
+#
+# What changed from v2.1 (2026-09-02, Rob: "lock down the salad boxes"):
+#   - forge binds 127.0.0.1 and demands --api-auth; nothing reaches it but nginx
+#   - nginx on :8000 passes seven sdapi paths and 404s the rest (nginx.conf.template)
+#   - the node joins the tailnet (userspace tailscaled, no /dev/net/tun) so Arke
+#     addresses it directly over WireGuard and the Salad gateway can stay OFF
+# Required env (set on the Salad container group):
+#   FORGE_API_AUTH  user:pass — the sdapi credential Arke sends (render_discovery.api_auth)
+#   TS_AUTHKEY      a tag-scoped, ephemeral, reusable tailnet auth key (see RUNBOOK)
+# Optional:
+#   TS_TAG          tag to advertise (default tag:forge; must be in the auth key's tags)
+#   MIN_VRAM_MIB    refuse nodes below this (default 20000)
 set -u
+echo "=== salad-forge v2.2 boot $(date -u +%FT%TZ) ==="
 
-echo "=== salad-forge boot $(date -u +%FT%TZ) ==="
 nvidia-smi || { echo "FATAL: no GPU visible"; exit 1; }
-
-# VRAM guard: Krea2 V2 FP8 needs a real 24GB-class card. A node lying about
-# VRAM is the one failure the pipeline's armor does NOT cover (silent
-# corruption), so refuse to serve and let Salad reallocate us elsewhere.
 MIN_VRAM_MIB="${MIN_VRAM_MIB:-20000}"
 vram=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' ')
 if [ "${vram:-0}" -lt "$MIN_VRAM_MIB" ]; then
@@ -16,14 +24,46 @@ if [ "${vram:-0}" -lt "$MIN_VRAM_MIB" ]; then
 fi
 echo "VRAM ok: ${vram}MiB"
 
-# Salad's gateway speaks IPv6 to the container; forge binds IPv4.
-socat TCP6-LISTEN:8000,fork,reuseaddr TCP4:127.0.0.1:7860 &
+: "${FORGE_API_AUTH:?FATAL: FORGE_API_AUTH (user:pass) is required — the sdapi refuses without it}"
 
+# ── tailnet ──────────────────────────────────────────────────────────────────
+if [ -n "${TS_AUTHKEY:-}" ]; then
+    mkdir -p /var/lib/tailscale /run/tailscale
+    TS_SOCK=/run/tailscale/tailscaled.sock
+    tailscaled --tun=userspace-networking \
+               --state=/var/lib/tailscale/tailscaled.state \
+               --socket="$TS_SOCK" >/tmp/tailscaled.log 2>&1 &
+    for i in $(seq 1 30); do
+        tailscale --socket="$TS_SOCK" status >/dev/null 2>&1 && break; sleep 1
+    done
+    # The hostname IS the pool name Arke sees. Salad injects SALAD_MACHINE_ID; the
+    # container hostname is a fallback. Tailscale caps hostnames at 63 chars.
+    TS_HOST="forge-${SALAD_MACHINE_ID:-$(hostname)}"; TS_HOST="${TS_HOST:0:63}"
+    if ! tailscale --socket="$TS_SOCK" up \
+            --authkey="$TS_AUTHKEY" --hostname="$TS_HOST" \
+            --advertise-tags="${TS_TAG:-tag:forge}" \
+            --accept-dns=false --accept-routes=false; then
+        echo "FATAL: tailscale up failed"; tail -20 /tmp/tailscaled.log; exit 1
+    fi
+    echo "tailnet: $(tailscale --socket="$TS_SOCK" ip -4) as ${TS_HOST}"
+else
+    echo "WARN: TS_AUTHKEY unset — not joining a tailnet; reachable only through the"
+    echo "      Salad gateway if one is enabled on this group"
+fi
+
+# ── the allowlisting proxy ───────────────────────────────────────────────────
+export FORGE_API_AUTH_B64
+FORGE_API_AUTH_B64="$(printf '%s' "$FORGE_API_AUTH" | base64 -w0)"
+envsubst '${FORGE_API_AUTH_B64}' < /etc/nginx/forge.conf.template > /etc/nginx/forge.conf
+unset FORGE_API_AUTH_B64
+nginx -t -c /etc/nginx/forge.conf || { echo "FATAL: nginx config"; exit 1; }
+nginx -c /etc/nginx/forge.conf -g 'daemon off;' &
+
+# ── forge, loopback only, credentialed ───────────────────────────────────────
 cd /app/forge-neo
-# Same launch shape as the proven boxes; --sage only if sageattention imports
-# (it may not be installable at build time for every wheel matrix — degraded
-# is not broken, plain attention still renders).
 SAGE_FLAG=""
 python -c "import sageattention" 2>/dev/null && SAGE_FLAG="--sage"
-echo "launching forge (sage: ${SAGE_FLAG:-off})"
-exec python launch.py -f --listen --port 7860 --api $SAGE_FLAG
+echo "launching forge (sage: ${SAGE_FLAG:-off}) on 127.0.0.1:7860, api-auth on"
+exec python launch.py -f --server-name 127.0.0.1 --port 7860 \
+     --api --api-auth "$FORGE_API_AUTH" \
+     --disable-extra-extensions $SAGE_FLAG

@@ -48,3 +48,22 @@ timeouts:
   # POSTs get NO timeout: a render POST blocks in the forge's queue_lock until the
   # job is done; waiting in the FIFO is queued, not stuck.
   read_s: 15
+
+# Render servers that announce THEMSELVES (arke.discovery, 2026-09-02). Each forge
+# node joins the tailnet on boot carrying `tag`; Arke asks the LOCAL tailscale
+# daemon who is online with that tag and admits each one as its own named backend
+# once the node's /healthz answers (= forge is up, not just the container). One
+# name, one box, one lock — no gateway, no public hostname, no 125s wall, no
+# control-plane probe. The static render_servers above are untouched; discovered
+# nodes join the pool AFTER them. Absent → static servers only, exactly as before.
+# render_discovery:
+#   tailscale:
+#     tag: "tag:forge"
+#     port: 8000
+#     api_auth: "forge:<secret>"     # the node's forge --api-auth, sent as Basic
+#     pool: true
+#     max_batch: 3
+#     max_batch_by_tag:
+#       "tag:forge-laptop": 2
+#     refresh_seconds: 15
+#     bin: "/opt/homebrew/bin/tailscale"
