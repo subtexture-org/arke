@@ -10,15 +10,22 @@
 #   SALAD_API_KEY=<key> SALAD_ORG=repolex-ai SALAD_PROJECT=m3rc-magic \
 #   DOCKERHUB_USER=<user> DOCKERHUB_TOKEN=<token> \
 #   TS_AUTHKEY=<tag-scoped ephemeral reusable key> FORGE_API_AUTH=forge:<secret> \
-#   GROUP_NAME=salad-forge-6 IMAGE=docker.io/goodlux/salad-forge:v2.2-<sha> \
+#   GROUP_NAME=forge-3090 IMAGE=docker.io/goodlux/salad-forge:v2.2-<sha> \
+#   GPU_CLASSES='["<id>","<id>"]' TS_TAG=tag:forge,tag:forge-3090 \
 #   REPLICAS=5 PRIORITY=low ./deploy-salad.sh
+#
+# One group per SPEED CLASS (Rob, 2026-09-03), each advertising its class tag so
+# Arke's max_batch_by_tag caps it (3090-class → 1, 4090 → 3, 5090 → 6):
+#   forge-3090: 3090, 3090 Ti, 5090 Laptop   (24GB, no fp8 or laptop-limited)
+#   forge-4090: 4090                          (24GB)
+#   forge-5090: 5090                          (32GB)
 set -euo pipefail
 
 : "${SALAD_API_KEY:?}"; : "${SALAD_ORG:?}"; : "${SALAD_PROJECT:?}"
 : "${DOCKERHUB_USER:?}"; : "${DOCKERHUB_TOKEN:?}"
 : "${TS_AUTHKEY:?}"; : "${FORGE_API_AUTH:?}"
-: "${GROUP_NAME:?}"; : "${IMAGE:?}"
-REPLICAS="${REPLICAS:-5}"; PRIORITY="${PRIORITY:-low}"
+: "${GROUP_NAME:?}"; : "${IMAGE:?}"; : "${GPU_CLASSES:?JSON list of gpu class ids}"
+REPLICAS="${REPLICAS:-5}"; PRIORITY="${PRIORITY:-low}"; TS_TAG="${TS_TAG:-tag:forge}"
 
 API="https://api.salad.com/api/public/organizations/${SALAD_ORG}/projects/${SALAD_PROJECT}/containers"
 
@@ -36,14 +43,12 @@ curl -sS -X POST "$API" \
       "cpu": 8,
       "memory": 16384,
       "shm_size": 64,
-      "gpu_classes": [
-        "851399fb-7329-4195-a042-d6514b28cf33",
-        "ed563892-aacd-40f5-80b7-90c9be6c759b"
-      ]
+      "gpu_classes": ${GPU_CLASSES}
     },
     "priority": "${PRIORITY}",
     "environment_variables": {
       "TS_AUTHKEY": "${TS_AUTHKEY}",
+      "TS_TAG": "${TS_TAG}",
       "FORGE_API_AUTH": "${FORGE_API_AUTH}"
     },
     "registry_authentication": {
@@ -65,8 +70,10 @@ curl -sS -X POST "$API" \
 JSON
 echo
 echo "created — no gateway; watch \`tailscale status\` for forge-* peers, and Arke /health .discovered"
-# gpu_classes (verified live 2026-09-02 against org repolex-ai):
-#   851399fb-7329-4195-a042-d6514b28cf33 = RTX 5090 32GB  (low $0.31/hr) — 49s per batch-3
-#   ed563892-aacd-40f5-80b7-90c9be6c759b = RTX 4090 24GB  (low $0.207/hr) — ~80s per batch-3
-#   83ef776e-ce34-4d89-8cf9-81898f1416fa = RTX 5090 LAPTOP 24GB — NOT listed: ~2x slower,
-#     killed 12 of 14 batch-3 flights on 2026-09-02. Add it only with max_batch_by_tag ≤ 2.
+# gpu_classes (verified live 2026-09-03 against org repolex-ai), low-priority $/hr:
+#   851399fb-7329-4195-a042-d6514b28cf33 = RTX 5090 32GB       $0.31   49s per batch-3 (cap 6, test 8)
+#   ed563892-aacd-40f5-80b7-90c9be6c759b = RTX 4090 24GB       $0.207  ~80s per batch-3 (cap 3)
+#   a5db5c50-cbcb-4596-ae80-6a0c8090d80f = RTX 3090 24GB       $0.143  no fp8 → dequant; cap 1
+#   9998fe42-04a5-4807-b3a5-849943f16c38 = RTX 3090 Ti 24GB    $0.16   ~10% over 3090; cap 1
+#   83ef776e-ce34-4d89-8cf9-81898f1416fa = RTX 5090 Laptop 24GB $0.16  ~3090-class; cap 1
+#     (batch 3 on the laptop killed 12 of 14 flights on 2026-09-02 — never above 1-2)
