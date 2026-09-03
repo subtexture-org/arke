@@ -183,6 +183,36 @@ def door_capacity(name: str) -> int | None:
     return capacity.capacity_for_url(url) if url else None
 
 
+def _dispatch_order() -> list[str]:
+    """The pool in the order a job should TRY it. Default `render_pool.best_fit`
+    (on): tightest fit first — backends sorted by their max_batch cap ascending,
+    uncapped last, pool order preserved within a cap. So a batch-1 job lands on a
+    3090 while the 5090s stay free for the batch-6 behind it, and a big card takes
+    small work only when nothing smaller is free (Rob, 2026-09-03: "priority to the
+    3090s for small batch, only rendering 1 on the 4090/5090 when there's nothing
+    else"). Off → plain pool order, exactly as before."""
+    names = pool_names()
+    if not config.get("render_pool", "best_fit", default=True):
+        return names
+    inf = float("inf")
+    return sorted(names, key=lambda n: (server_max_batch(n) if server_max_batch(n) is not None else inf))
+
+
+def pool_by_cap() -> dict:
+    """Free/busy counts per max_batch class — the reading Horae would need if it
+    ever sizes flights to what is free: {"1": {"free": 3, "busy": 1}, "3": {...},
+    "unlimited": {...}}. A reading, not a promise: a slot can be taken between
+    this answer and the next request, and the 503 bounce still covers that."""
+    out: dict[str, dict] = {}
+    for n in pool_names():
+        cap = server_max_batch(n)
+        key = str(cap) if cap is not None else "unlimited"
+        slot = out.setdefault(key, {"free": 0, "busy": 0, "backends": []})
+        slot["busy" if _lock_for(n).locked() else "free"] += 1
+        slot["backends"].append(n)
+    return out
+
+
 # Dispatch decisions are serialized. The check "does this door have a machine
 # spare?" and the lock acquisition that consumes that machine MUST be one
 # indivisible step — otherwise two threads both read "1 free" and both claim it,
@@ -213,7 +243,7 @@ def acquire_render_backend(*, only: str | None = None,
     provider says it has ready machines. UNKNOWN capacity changes nothing — see
     arke.capacity for why unknown must never collapse into zero."""
     with _dispatch_guard:
-        for n in ([only] if only else pool_names()):
+        for n in ([only] if only else _dispatch_order()):
             if n not in servers():
                 continue
             limit = server_max_batch(n)

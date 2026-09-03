@@ -81,6 +81,7 @@ def health() -> dict:
         "busy": relay.pool_busy(),
         "capacity": capacity.snapshot(),
         "discovered": _discovered(),
+        "capacity_by_class": relay.pool_by_cap(),
     }
 
 

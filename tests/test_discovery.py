@@ -92,3 +92,47 @@ def test_relay_merges_discovered_after_static(monkeypatch):
     assert relay.server_headers("clxbox") == {}
     assert relay.server_headers("forge-abc123")["Authorization"].startswith("Basic ")
     assert relay.door_members("forge-abc123") == ["forge-abc123"]   # its own door
+
+
+def test_best_fit_tries_smallest_capable_backend_first(monkeypatch):
+    from arke import discovery, relay, config
+    import time
+    peers = discovery.parse_peers({"Peer": {
+        "a": {"HostName": "forge-5090", "TailscaleIPs": ["100.64.0.20"], "Online": True,
+              "Tags": ["tag:forge", "tag:forge-5090"]},
+        "b": {"HostName": "forge-3090", "TailscaleIPs": ["100.64.0.21"], "Online": True,
+              "Tags": ["tag:forge", "tag:forge-3090"]},
+        "c": {"HostName": "forge-4090", "TailscaleIPs": ["100.64.0.22"], "Online": True,
+              "Tags": ["tag:forge", "tag:forge-4090"]},
+    }}, tag="tag:forge", port=8000)
+    for p in peers.values():
+        p["ready"] = True
+    monkeypatch.setattr(discovery, "_peers", peers)
+    monkeypatch.setattr(discovery, "_peers_at", time.time())
+    monkeypatch.setattr(discovery, "spec", lambda: {
+        "pool": True, "max_batch_by_tag": {"tag:forge-3090": 1, "tag:forge-4090": 3, "tag:forge-5090": 6}})
+    cfg = {"render_servers": {}, "render_pool": {"enabled": []}, "active": "forge-5090"}
+
+    def fake_get(*keys, default=None):
+        node = cfg
+        for k in keys:
+            if not isinstance(node, dict) or k not in node:
+                return default
+            node = node[k]
+        return node
+    monkeypatch.setattr(config, "get", fake_get)
+    monkeypatch.setattr(relay, "_backend_locks", {})
+
+    assert relay._dispatch_order() == ["forge-3090", "forge-4090", "forge-5090"]
+    # a batch-1 job takes the 3090; the next batch-1 job, with the 3090 busy, takes the 4090
+    assert relay.acquire_render_backend(images=1) == "forge-3090"
+    assert relay.acquire_render_backend(images=1) == "forge-4090"
+    # a batch-3 job skips the 3090 and the busy 4090 and lands on the 5090
+    assert relay.acquire_render_backend(images=3) == "forge-5090"
+    # everything busy → None (the 503 bounce)
+    assert relay.acquire_render_backend(images=1) is None
+    caps = relay.pool_by_cap()
+    assert caps["1"]["busy"] == 1 and caps["6"]["busy"] == 1 and caps["3"]["busy"] == 1
+    for n in ("forge-3090", "forge-4090", "forge-5090"):
+        relay.release_render_backend(n)
+    assert relay.pool_by_cap()["6"]["free"] == 1

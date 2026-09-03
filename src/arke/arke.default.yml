@@ -27,6 +27,8 @@ active: "clxbox"
 # Upscale (extra-single-image) always stays pinned to `active` regardless of the pool.
 # render_pool:
 #   enabled: ["clxbox", "runpod"]
+#   best_fit: true    # try the tightest max_batch fit first (small jobs → small cards),
+#                     # so big cards stay free for big batches. false = plain pool order.
 
 # Extra request headers per NAMED server — how a gateway-fronted backend gets its
 # auth (e.g. SaladCloud's Container Gateway wants Salad-Api-Key). Sent only to
