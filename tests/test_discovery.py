@@ -136,3 +136,42 @@ def test_best_fit_tries_smallest_capable_backend_first(monkeypatch):
     for n in ("forge-3090", "forge-4090", "forge-5090"):
         relay.release_render_backend(n)
     assert relay.pool_by_cap()["6"]["free"] == 1
+
+
+def test_shape_for_picks_fewest_even_passes():
+    from arke import relay
+    assert relay.shape_for(6, 3) == (3, 2)
+    assert relay.shape_for(6, 4) == (3, 2)
+    assert relay.shape_for(6, 6) == (6, 1)
+    assert relay.shape_for(5, 3) == (1, 5)      # prime: one at a time
+    assert relay.shape_for(4, 1) == (1, 4)
+    assert relay.shape_for(8, 3) == (2, 4)
+
+
+def test_oversize_job_is_reshaped_onto_biggest_free_card(monkeypatch):
+    from arke import discovery, relay, config
+    import time
+    peers = discovery.parse_peers({"Peer": {
+        "b": {"HostName": "forge-3090", "TailscaleIPs": ["100.64.0.21"], "Online": True,
+              "Tags": ["tag:forge", "tag:forge-3090"]},
+        "c": {"HostName": "forge-4090", "TailscaleIPs": ["100.64.0.22"], "Online": True,
+              "Tags": ["tag:forge", "tag:forge-4090"]},
+    }}, tag="tag:forge", port=8000)
+    for p in peers.values():
+        p["ready"] = True
+    monkeypatch.setattr(discovery, "_peers", peers)
+    monkeypatch.setattr(discovery, "_peers_at", time.time())
+    monkeypatch.setattr(discovery, "spec", lambda: {
+        "pool": True, "max_batch_by_tag": {"tag:forge-3090": 1, "tag:forge-4090": 3}})
+    cfg = {"render_servers": {}, "render_pool": {"enabled": []}, "active": "forge-4090"}
+    monkeypatch.setattr(config, "get", lambda *k, default=None: (
+        (lambda node: node)(cfg) if not k else __import__("functools").reduce(
+            lambda n, key: n.get(key) if isinstance(n, dict) and key in n else None, k, cfg)) or default)
+    monkeypatch.setattr(relay, "_backend_locks", {})
+    assert relay.fits_anywhere(3) is True
+    assert relay.fits_anywhere(6) is False        # no 5090 online
+    assert relay.acquire_render_backend(images=6) is None
+    assert relay.acquire_reshaped(6) == ("forge-4090", 3, 2)   # biggest free card, 2 passes
+    assert relay.acquire_reshaped(6) == ("forge-3090", 1, 6)   # 4090 now busy → 3090, 6 passes
+    assert relay.acquire_reshaped(6) is None                   # all busy → the busy bounce
+    relay.release_render_backend("forge-4090"); relay.release_render_backend("forge-3090")

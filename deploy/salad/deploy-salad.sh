@@ -15,7 +15,7 @@
 #   REPLICAS=5 PRIORITY=low ./deploy-salad.sh
 #
 # One group per SPEED CLASS (Rob, 2026-09-03), each advertising its class tag so
-# Arke's max_batch_by_tag caps it (3090-class → 1, 4090 → 3, 5090 → 6):
+# Arke's max_batch_by_tag caps it (3090-class → 1, 4090 → 4, 5090 → 6):
 #   forge-3090: 3090, 3090 Ti, 5090 Laptop   (24GB, no fp8 or laptop-limited)
 #   forge-4090: 4090                          (24GB)
 #   forge-5090: 5090                          (32GB)

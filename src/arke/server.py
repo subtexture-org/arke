@@ -136,6 +136,15 @@ def _job_images(body: bytes) -> int | None:
         return None
 
 
+def _reshape_body(body: bytes, batch_size: int, n_iter: int) -> bytes:
+    """Restage a render as batch_size × n_iter. ONLY those two keys change; every
+    other byte of the caller's payload is passed through as it arrived."""
+    obj = json.loads(body)
+    obj["batch_size"] = batch_size
+    obj["n_iter"] = n_iter
+    return json.dumps(obj).encode()
+
+
 @app.api_route("/forge-neo/{path:path}",
                methods=["GET", "POST", "PUT", "DELETE"])
 async def forge_neo(path: str, request: Request) -> Response:
@@ -156,11 +165,27 @@ async def forge_neo(path: str, request: Request) -> Response:
     # requeue, so "every box busy" costs the ticket nothing.
     p = path.strip("/")
     backend: str | None = None
+    oversize = False
     if request.method == "POST" and p in _GPU_DISPATCH_PATHS:
         pool_has_caps = any(relay.server_max_batch(n) is not None
                             for n in relay.pool_names())
-        backend = relay.acquire_render_backend(
-            images=_job_images(body) if pool_has_caps else None)
+        images = _job_images(body) if pool_has_caps else None
+        backend = relay.acquire_render_backend(images=images)
+        if backend is None and images is not None and not relay.fits_anywhere(images):
+            # Nothing in the fleet can take this many images in one pass. Either
+            # RESHAPE it onto the biggest free card (default; see acquire_reshaped)
+            # or, when reshaping is off, refuse with a reason that says the SHAPE is
+            # the problem — "oversize" — so a caller does not retry it as "busy".
+            if config.get("render_pool", "reshape", default=True):
+                found = relay.acquire_reshaped(images)
+                if found is not None:
+                    backend, bs, it = found
+                    body = _reshape_body(body, bs, it)
+                    print(f"arke-reshape {images} images → batch_size={bs} n_iter={it} "
+                          f"on {backend} (cap {relay.server_max_batch(backend)})",
+                          file=sys.stderr)
+            else:
+                oversize = True
     elif request.method == "POST" and p in _GPU_PINNED_PATHS:
         backend = relay.acquire_render_backend(only=relay.active_name())
     else:
@@ -180,10 +205,18 @@ async def forge_neo(path: str, request: Request) -> Response:
         # nothing from being refused — ~90 uninformative bounces an hour. Same field
         # names as Iris's admission block on purpose: one pair to read, whichever
         # ceiling you hit.
+        if oversize:
+            # The job cannot be staged as-is on ANY pool backend and reshaping is off:
+            # a distinct word, so Horae can split the flight instead of retrying.
+            return Response(json.dumps({"error": "job exceeds every backend's max_batch",
+                                        "origin": "arke", "reason": "oversize",
+                                        "capacity_by_class": relay.pool_by_cap()}),
+                            status_code=503, media_type="application/json")
         return Response(json.dumps({"error": "all render backends busy",
                                     "origin": "arke", "reason": "busy",
                                     "busy": relay.pool_busy(),
-                                    "fleet": relay.pool_ceiling()}),
+                                    "fleet": relay.pool_ceiling(),
+                                    "capacity_by_class": relay.pool_by_cap()}),
                         status_code=503, media_type="application/json")
     try:
         status, payload, ctype = await run_in_threadpool(

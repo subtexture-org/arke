@@ -259,6 +259,54 @@ def acquire_render_backend(*, only: str | None = None,
     return None
 
 
+def fits_anywhere(images: int | None) -> bool:
+    """Is there ANY pool backend — busy or not — that could take this job as-is?
+    Unknown image count counts as fitting (the caller cannot size what it cannot
+    read). False means the job's shape, not the fleet's load, is the problem."""
+    if images is None:
+        return True
+    for n in pool_names():
+        cap = server_max_batch(n)
+        if cap is None or images <= cap:
+            return True
+    return False
+
+
+def shape_for(images: int, cap: int) -> tuple[int, int]:
+    """The (batch_size, n_iter) that renders exactly `images` on a card capped at
+    `cap` per pass: the FEWEST passes whose batch divides the count evenly.
+    6 on a cap-3 card → (3, 2); 6 on cap 4 → (3, 2); 5 on cap 3 → (1, 5) — a prime
+    count can only go one at a time, and one at a time always fits."""
+    for n_iter in range(1, images + 1):
+        if images % n_iter == 0 and images // n_iter <= cap:
+            return images // n_iter, n_iter
+    return 1, images
+
+
+def acquire_reshaped(images: int) -> tuple[str, int, int] | None:
+    """When no backend can take `images` in one pass, claim the FREE backend with
+    the LARGEST cap and say how to stage the job on it: (name, batch_size, n_iter).
+    Forge renders n_iter passes of batch_size on that one card and returns ONE
+    response with every image and its own receipt — Arke changes only how the
+    work is staged, never what is rendered, and merges nothing.
+
+    WHY (Rob, 2026-09-03): Horae claims lowest-id first and requeues a 503 with
+    no attempt burned. Six batch-6 rows at the head of the queue with no 5090
+    online would have every worker cycling claim→503→requeue on the same six rows
+    forever — a head-of-line block that stops the whole soul. Rendering them
+    slowly on a smaller card is strictly better than rendering nothing.
+    Only reached when fits_anywhere() is False, so a job that a busy 5090 COULD
+    take as-is still waits for the 5090 (a 49s wait beats 160s on a 4090)."""
+    with _dispatch_guard:
+        candidates = [(server_max_batch(n) or 0, i, n) for i, n in enumerate(pool_names())
+                      if n in servers() and server_max_batch(n) is not None]
+        for cap, _, n in sorted(candidates, key=lambda c: (-c[0], c[1])):
+            if _lock_for(n).acquire(blocking=False):
+                bs, it = shape_for(images, cap)
+                return n, bs, it
+    return None
+
+
 def release_render_backend(name: str) -> None:
     _lock_for(name).release()
 

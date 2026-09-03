@@ -29,6 +29,10 @@ active: "clxbox"
 #   enabled: ["clxbox", "runpod"]
 #   best_fit: true    # try the tightest max_batch fit first (small jobs → small cards),
 #                     # so big cards stay free for big batches. false = plain pool order.
+#   reshape: true     # a job no backend can take in one pass (batch 6, no 5090 online)
+#                     # is restaged as batch_size × n_iter on the biggest FREE card —
+#                     # forge renders the passes and returns one response; Arke changes
+#                     # only the staging. false → 503 reason "oversize" instead.
 
 # Extra request headers per NAMED server — how a gateway-fronted backend gets its
 # auth (e.g. SaladCloud's Container Gateway wants Salad-Api-Key). Sent only to
