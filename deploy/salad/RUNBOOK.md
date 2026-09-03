@@ -137,6 +137,11 @@ The two new binaries are static; nginx + gettext-base come from apt.
 
 ## What stays true
 
+v2.2's `config.json` also sets `samples_save`/`grid_save` **false**: v2.1 nodes kept a copy of every
+render under `output/txt2img-images/` on the node's own disk for the container's lifetime
+(found 2026-09-03). The API response carries the bytes; the disk copy was pure exposure.
+
+
 The pixels still render on a stranger's GPU. TLS-to-the-node does not change that;
 only clxbox is inside the walls. `max_batch` stays 3 for this class list — add the
 laptop class only with `max_batch_by_tag: {"tag:forge-laptop": 2}` and a second

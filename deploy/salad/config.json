@@ -6,5 +6,10 @@
     "forge_additional_modules": [
         "/app/forge-neo/models/VAE/qwen_image_vae.safetensors",
         "/app/forge-neo/models/text_encoder/qwen3vl_4b_fp8_scaled.safetensors"
-    ]
+    ],
+    "samples_save": false,
+    "grid_save": false,
+    "save_images_before_highres_fix": false,
+    "save_incomplete_images": false,
+    "enable_pnginfo": true
 }
