@@ -295,8 +295,10 @@ def acquire_reshaped(images: int) -> tuple[str, int, int] | None:
     online would have every worker cycling claim→503→requeue on the same six rows
     forever — a head-of-line block that stops the whole soul. Rendering them
     slowly on a smaller card is strictly better than rendering nothing.
-    Only reached when fits_anywhere() is False, so a job that a busy 5090 COULD
-    take as-is still waits for the 5090 (a 49s wait beats 160s on a 4090)."""
+    Reached whenever no card that fits the job in one pass is FREE (2026-09-03;
+    before that only when none existed). Biggest free cap wins, so a 4-image job
+    with clxbox busy lands as 2×2 on an idle 5090-class node rather than idling
+    five nodes to wait for the one card with cap 4. Slow beats still."""
     with _dispatch_guard:
         candidates = [(server_max_batch(n) or 0, i, n) for i, n in enumerate(pool_names())
                       if n in servers() and server_max_batch(n) is not None]

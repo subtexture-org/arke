@@ -175,3 +175,22 @@ def test_oversize_job_is_reshaped_onto_biggest_free_card(monkeypatch):
     assert relay.acquire_reshaped(6) == ("forge-3090", 1, 6)   # 4090 now busy → 3090, 6 passes
     assert relay.acquire_reshaped(6) is None                   # all busy → the busy bounce
     relay.release_render_backend("forge-4090"); relay.release_render_backend("forge-3090")
+
+
+def test_reshape_when_exact_fit_card_is_busy(monkeypatch):
+    """2026-09-03 hole: clxbox (cap 4) busy, a cap-3 node idle, a 4-image job →
+    must come back reshaped (2×2) on the idle node, not 'busy'."""
+    from arke import relay
+    monkeypatch.setattr(relay, "pool_names", lambda: ["clxbox", "s3-1"])
+    monkeypatch.setattr(relay, "servers", lambda: {"clxbox": "http://a", "s3-1": "http://b"})
+    caps = {"clxbox": 4, "s3-1": 3}
+    monkeypatch.setattr(relay, "server_max_batch", lambda n: caps[n])
+    assert relay._lock_for("clxbox").acquire(blocking=False)      # clxbox mid-render
+    try:
+        assert relay.fits_anywhere(4) is True                      # a fitting card EXISTS
+        assert relay.acquire_render_backend(images=4) is None      # ...but is not free
+        found = relay.acquire_reshaped(4)
+        assert found == ("s3-1", 2, 2)
+        relay._lock_for("s3-1").release()
+    finally:
+        relay._lock_for("clxbox").release()

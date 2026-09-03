@@ -171,11 +171,18 @@ async def forge_neo(path: str, request: Request) -> Response:
                             for n in relay.pool_names())
         images = _job_images(body) if pool_has_caps else None
         backend = relay.acquire_render_backend(images=images)
-        if backend is None and images is not None and not relay.fits_anywhere(images):
-            # Nothing in the fleet can take this many images in one pass. Either
-            # RESHAPE it onto the biggest free card (default; see acquire_reshaped)
-            # or, when reshaping is off, refuse with a reason that says the SHAPE is
-            # the problem — "oversize" — so a caller does not retry it as "busy".
+        if backend is None and images is not None:
+            # No card that takes this many images in ONE pass is free. Two cases:
+            #   * none EXISTS (fits_anywhere false) — the shape is the problem;
+            #   * one exists but is busy while smaller-capped cards sit idle.
+            # Both get the same answer when reshaping is on (default): stage it on
+            # the biggest FREE capped card as several passes (see acquire_reshaped).
+            # The second case was a hole until 2026-09-03 — @nomia's count: 72% of
+            # the last 2000 renders are batch 4, so with clxbox (cap 4) busy and five
+            # cap-3 Salad nodes idle, Arke answered "busy" and the fleet sat still.
+            # A 4-image job as 2×2 on an idle card beats a perfect 4×1 on none.
+            # Reshaping off → "oversize" only when nothing could EVER take it, so a
+            # caller can tell shape from load and does not retry it as "busy".
             if config.get("render_pool", "reshape", default=True):
                 found = relay.acquire_reshaped(images)
                 if found is not None:
@@ -184,7 +191,7 @@ async def forge_neo(path: str, request: Request) -> Response:
                     print(f"arke-reshape {images} images → batch_size={bs} n_iter={it} "
                           f"on {backend} (cap {relay.server_max_batch(backend)})",
                           file=sys.stderr)
-            else:
+            elif not relay.fits_anywhere(images):
                 oversize = True
     elif request.method == "POST" and p in _GPU_PINNED_PATHS:
         backend = relay.acquire_render_backend(only=relay.active_name())
