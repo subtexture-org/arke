@@ -50,7 +50,8 @@ from . import config
 
 _DEFAULT_REFRESH_S = 15.0
 _STATUS_TIMEOUT_S = 10.0
-_HEALTH_TIMEOUT_S = 3.0
+_HEALTH_TIMEOUT_S = 8.0      # a busy forge answers /internal/ping late; 3s dropped healthy nodes
+_HEALTH_STRIKES = 2          # consecutive misses before a ready node is taken out of the pool
 # A peer set older than this is not evidence about the fleet any more.
 _MAX_STALENESS_S = 180.0
 
@@ -153,9 +154,26 @@ def refresh() -> None:
               file=sys.stderr)
         return
     hdrs = headers()
-    for peer in found.values():
-        if peer["online"]:
-            peer["ready"], peer["error"] = _healthy(peer["url"], hdrs)
+    with _guard:
+        prev = {n: dict(p) for n, p in _peers.items()}
+    for name, peer in found.items():
+        if not peer["online"]:
+            continue
+        ok, err = _healthy(peer["url"], hdrs)
+        was = prev.get(name) or {}
+        if ok:
+            peer["ready"], peer["error"], peer["strikes"] = True, None, 0
+            continue
+        # STRIKES (2026-09-04): a node in the middle of a batch answers /healthz late,
+        # not never — one 3090 was dropped and re-added eleven times in twenty minutes
+        # on 3-second timeouts while it was simply busy. One miss keeps yesterday's
+        # verdict and notes it; a node is out only after _HEALTH_STRIKES in a row.
+        strikes = int(was.get("strikes") or 0) + 1
+        peer["strikes"] = strikes
+        if was.get("ready") and strikes < _HEALTH_STRIKES:
+            peer["ready"], peer["error"] = True, f"probe miss {strikes}/{_HEALTH_STRIKES}: {err}"
+        else:
+            peer["ready"], peer["error"] = False, err
     with _guard:
         before = {n for n, p in _peers.items() if p.get("ready")}
         _peers, _peers_at, _last_error = found, _time.time(), None

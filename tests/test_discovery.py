@@ -280,3 +280,34 @@ def test_fastest_order_puts_the_ranked_fast_cards_first(monkeypatch):
     monkeypatch.setattr(relay, "_backend_locks", {})
     order = relay._dispatch_order()
     assert order.index("forge-5090") > order.index("forge-3090")   # the uncapped mystery node is last
+
+
+def test_one_missed_probe_keeps_a_ready_node_two_drop_it(monkeypatch):
+    """Discovery strikes (2026-09-04): a busy node that answers /healthz late is not
+    gone. One miss keeps it ready (and says so); the second in a row takes it out;
+    a hit resets the count. A node that was never ready needs a hit to join."""
+    from arke import discovery
+    doc = {"Peer": {
+        "a": {"HostName": "forge-a", "TailscaleIPs": ["100.64.0.1"], "Online": True, "Tags": ["tag:forge"]},
+        "b": {"HostName": "forge-b", "TailscaleIPs": ["100.64.0.2"], "Online": True, "Tags": ["tag:forge"]},
+    }}
+    monkeypatch.setattr(discovery, "spec", lambda: {"tag": "tag:forge", "port": 8000})
+    monkeypatch.setattr(discovery, "headers", lambda: {})
+    monkeypatch.setattr(discovery, "_status_json", lambda s: doc)
+    monkeypatch.setattr(discovery, "_peers", {})
+    monkeypatch.setattr(discovery, "_peers_at", 0.0)
+    verdict = {"http://100.64.0.1:8000": (True, None), "http://100.64.0.2:8000": (False, "timed out")}
+    monkeypatch.setattr(discovery, "_healthy", lambda url, hdrs: verdict[url])
+
+    discovery.refresh()
+    assert sorted(discovery.servers()) == ["forge-a"]          # b never answered: not in
+    verdict["http://100.64.0.1:8000"] = (False, "timed out")     # a misses once
+    discovery.refresh()
+    assert sorted(discovery.servers()) == ["forge-a"]          # still in, on one strike
+    assert "probe miss 1/2" in discovery.snapshot()["peers"]["forge-a"]["error"]
+    discovery.refresh()                                          # a misses twice
+    assert discovery.servers() == {}
+    verdict["http://100.64.0.1:8000"] = (True, None)             # a answers again
+    discovery.refresh()
+    assert sorted(discovery.servers()) == ["forge-a"]
+    assert discovery.snapshot()["peers"]["forge-a"]["error"] is None
