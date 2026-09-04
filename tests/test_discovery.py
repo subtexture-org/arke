@@ -311,3 +311,22 @@ def test_one_missed_probe_keeps_a_ready_node_two_drop_it(monkeypatch):
     discovery.refresh()
     assert sorted(discovery.servers()) == ["forge-a"]
     assert discovery.snapshot()["peers"]["forge-a"]["error"] is None
+
+
+def test_group_tags_replace_the_advertised_class_tags_with_the_true_one():
+    """One forge key = every node advertises all three tags (Tailscale demands the
+    key's exact set). apply_group_tags puts the class tag Salad knows back on."""
+    from arke import discovery
+    found = discovery.parse_peers({"Peer": {
+        "a": {"HostName": "forge-aaaa-1", "TailscaleIPs": ["100.64.0.1"], "Online": True,
+              "Tags": ["tag:forge", "tag:forge-3090", "tag:forge-5090"]},
+        "b": {"HostName": "forge-bbbb-2", "TailscaleIPs": ["100.64.0.2"], "Online": True,
+              "Tags": ["tag:forge", "tag:forge-3090", "tag:forge-5090"]},
+        "c": {"HostName": "forge-cccc-3", "TailscaleIPs": ["100.64.0.3"], "Online": True,
+              "Tags": ["tag:forge", "tag:forge-3090", "tag:forge-5090"]},
+    }}, tag="tag:forge", port=8000)
+    discovery.apply_group_tags(found, {"aaaa-1": "tag:forge-5090", "bbbb-2": "tag:forge-3090"},
+                               {"tag:forge-3090", "tag:forge-5090"})
+    assert found["forge-aaaa-1"]["tags"] == ["tag:forge", "tag:forge-5090"]
+    assert found["forge-bbbb-2"]["tags"] == ["tag:forge", "tag:forge-3090"]
+    assert found["forge-cccc-3"]["tags"] == ["tag:forge", "tag:forge-3090", "tag:forge-5090"]  # unknown: untouched

@@ -153,6 +153,16 @@ def refresh() -> None:
               f"(keeping {len(_peers)} peer(s) from {_time.time() - _peers_at:.0f}s ago)",
               file=sys.stderr)
         return
+    g = _salad_groups_spec()
+    if g is not None:
+        class_tags = {str(t) for t in (g.get("tags") or {}).values()}
+        mapping = group_map()
+        global _groups_warned
+        if not mapping and not _groups_warned:
+            print("arke-discovery salad_groups: no machine→class map yet — class tags "
+                  "stay as advertised (every node wears all of them)", file=sys.stderr)
+            _groups_warned = True
+        apply_group_tags(found, mapping, class_tags)
     hdrs = headers()
     with _guard:
         prev = {n: dict(p) for n, p in _peers.items()}
@@ -271,3 +281,100 @@ def start() -> None:
                   "render_servers only", file=sys.stderr)
         _thread = threading.Thread(target=_loop, name="arke-discovery", daemon=True)
         _thread.start()
+
+
+# ── class tags from the Salad group a machine belongs to ─────────────────────
+# WHY (2026-09-04): Tailscale makes a node advertise the auth key's EXACT tag set —
+# a subset is "invalid or not permitted". With one forge key carrying tag:forge,
+# tag:forge-3090 and tag:forge-5090, every node arrives wearing all three, and
+# max_batch_by_tag / speed_rank can no longer tell a 3090 from a 5090. The Salad
+# control plane knows which group (class) each machine is in, so discovery asks it
+# (cached, never on the request path) and rewrites the class tags to the one that
+# is true. Config, under render_discovery.tailscale:
+#
+#     salad_groups:
+#       org: repolex-ai
+#       project: m3rc-magic
+#       api_key_file: ~/.config/arke/salad-api-key
+#       refresh_seconds: 60
+#       tags:                      # Salad group name → the class tag it means
+#         forge-3090: "tag:forge-3090"
+#         forge-5090: "tag:forge-5090"
+#
+# A node whose machine id is in no listed group keeps its advertised tags untouched.
+# A failed Salad call keeps the last map; no map yet means tags stay as advertised
+# (first-match ambiguity, logged once).
+_groups_map: dict[str, str] = {}      # machine_id → class tag
+_groups_at: float = 0.0
+_groups_warned = False
+
+
+def _salad_groups_spec() -> dict | None:
+    s = spec() or {}
+    g = s.get("salad_groups")
+    return dict(g) if isinstance(g, dict) and g.get("tags") else None
+
+
+def _salad_api_key(g: dict) -> str | None:
+    import os
+    path = g.get("api_key_file")
+    if not path:
+        return None
+    try:
+        return open(os.path.expanduser(str(path))).read().strip() or None
+    except OSError:
+        return None
+
+
+def _fetch_group_map(g: dict) -> dict[str, str]:
+    """{machine_id: class tag} for every listed group, from Salad's instances API."""
+    key = _salad_api_key(g)
+    if not key:
+        raise RuntimeError(f"no Salad API key at {g.get('api_key_file')}")
+    base = (f"https://api.salad.com/api/public/organizations/{g['org']}"
+            f"/projects/{g['project']}/containers")
+    out: dict[str, str] = {}
+    for group, tag in (g.get("tags") or {}).items():
+        req = urllib.request.Request(f"{base}/{group}/instances",
+                                     headers={"Salad-Api-Key": key, "User-Agent": "arke-discovery"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            doc = json.loads(resp.read().decode())
+        for inst in doc.get("instances") or []:
+            mid = str(inst.get("machine_id") or "")
+            if mid:
+                out[mid] = str(tag)
+    return out
+
+
+def group_map() -> dict[str, str]:
+    """The cached machine→class map, refreshed at most every refresh_seconds."""
+    global _groups_map, _groups_at
+    g = _salad_groups_spec()
+    if g is None:
+        return {}
+    every = float(g.get("refresh_seconds", 60) or 60)
+    if _time.time() - _groups_at < every and _groups_map:
+        return _groups_map
+    try:
+        fresh = _fetch_group_map(g)
+        _groups_map, _groups_at = fresh, _time.time()
+    except Exception as ex:                                   # noqa: BLE001
+        print(f"arke-discovery salad_groups FAILED {type(ex).__name__}: {str(ex)[:120]} "
+              f"(keeping {len(_groups_map)} machine(s))", file=sys.stderr)
+        _groups_at = _time.time()                             # back off, do not hammer
+    return _groups_map
+
+
+def apply_group_tags(found: dict[str, dict], machine_tag: dict[str, str],
+                     class_tags: set[str]) -> dict[str, dict]:
+    """Pure: for each peer named forge-<machine_id> with a known group, replace its
+    class tags (the members of `class_tags`) with the one true class tag, keeping
+    every other tag in order. Unknown machines are left exactly as advertised."""
+    for name, peer in found.items():
+        mid = name.split("-", 1)[1] if "-" in name else name
+        true_tag = machine_tag.get(mid)
+        if not true_tag:
+            continue
+        kept = [t for t in peer.get("tags") or [] if t not in class_tags]
+        peer["tags"] = kept + [true_tag]
+    return found
