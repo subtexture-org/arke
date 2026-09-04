@@ -21,8 +21,9 @@
 # wall, never the cards. Fleet strategy (Rob, 2026-09-04): 3090s are cheap and
 # plentiful, 4090s rarely fill — so:
 #   forge-3090: 3090, 3090 Ti ONLY (the 5090 Laptop class is OUT — it died on
-#               batches on 2026-09-02 and was never re-tested)   cap 4, ×7
-#   forge-5090: 5090                                              cap 6, ×2 (was 4 → 3 → 2 on 2026-09-04; one slot free, quota 9/10)
+#               batches on 2026-09-02 and was never re-tested)   cap 4, ×5
+#   forge-5090: 5090                                              cap 6, ×2 (was 4 → 3 → 2 on 2026-09-04)
+#   quota 7/10 — three slots held back for the perception rig (Soul/Note/salad-perception-plan)
 #   forge-4090: DELETED 2026-09-04 (held quota it never filled)
 set -euo pipefail
 
