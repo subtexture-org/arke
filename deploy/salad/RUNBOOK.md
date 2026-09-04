@@ -164,3 +164,20 @@ The pixels still render on a stranger's GPU. TLS-to-the-node does not change tha
 only clxbox is inside the walls. `max_batch` stays 3 for this class list — add the
 laptop class only with `max_batch_by_tag: {"tag:forge-laptop": 2}` and a second
 auth key carrying that tag.
+
+## Known traps (2026-09-04, all found live)
+
+- **MTU.** Mac → Salad node passes ~1208-byte packets, drops 1228+. Tailscale's
+  1280 default meant every multi-packet response hung forever while small ones
+  worked (`/healthz` 200, `/sd-models` 200, `/options` never, renders never;
+  forge then wedges and answers "repeat dims" errors). `TS_DEBUG_MTU=1150` on the
+  group fixes it; `deploy-salad.sh` sets it. Test: `ping -s 1200 <node-ip>`.
+- **Merge-patch replaces `environment_variables`.** Send all keys every time.
+- **Recreated container = new tailnet node, same hostname.** The old entry lingers
+  offline; `arke.discovery` prefers the online one (6d1ce94). Before that fix Arke
+  rendered into a ghost for twenty minutes.
+- **Groups create in `pending` for ~10 min and do not autostart.** `POST /start`
+  after they reach `stopped`.
+- **Org replica quota is 10 across all groups, running or not.** Ask Salad for more.
+- **Container logs are portal-only.** No API. When a node misbehaves, the person
+  with the portal open is the fastest instrument.

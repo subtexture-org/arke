@@ -26,6 +26,14 @@ set -euo pipefail
 : "${TS_AUTHKEY:?}"; : "${FORGE_API_AUTH:?}"
 : "${GROUP_NAME:?}"; : "${IMAGE:?}"; : "${GPU_CLASSES:?JSON list of gpu class ids}"
 REPLICAS="${REPLICAS:-5}"; PRIORITY="${PRIORITY:-low}"; TS_TAG="${TS_TAG:-tag:forge}"
+# TS_DEBUG_MTU (2026-09-04, found live): the path from the Mac to a Salad node carries
+# ~1208-byte packets and drops 1228+. Tailscale's default tun MTU is 1280, so every
+# response bigger than one packet (GET /options, any render) vanished while
+# /healthz and /sd-models sailed through. 1150 leaves margin; tailscaled reads it.
+TS_DEBUG_MTU="${TS_DEBUG_MTU:-1150}"
+# PATCHING A GROUP LATER: Salad's merge-patch REPLACES container.environment_variables
+# wholesale — send ALL four keys every time, or the entrypoint dies on a missing
+# FORGE_API_AUTH (2026-09-04: three groups lost their auth for one minute this way).
 
 API="https://api.salad.com/api/public/organizations/${SALAD_ORG}/projects/${SALAD_PROJECT}/containers"
 
@@ -49,7 +57,8 @@ curl -sS -X POST "$API" \
     "environment_variables": {
       "TS_AUTHKEY": "${TS_AUTHKEY}",
       "TS_TAG": "${TS_TAG}",
-      "FORGE_API_AUTH": "${FORGE_API_AUTH}"
+      "FORGE_API_AUTH": "${FORGE_API_AUTH}",
+      "TS_DEBUG_MTU": "${TS_DEBUG_MTU}"
     },
     "registry_authentication": {
       "basic": { "username": "${DOCKERHUB_USER}", "password": "${DOCKERHUB_TOKEN}" }
