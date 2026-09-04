@@ -195,6 +195,12 @@ def headers() -> dict[str, str]:
     return out
 
 
+def tags_of(name: str) -> list[str]:
+    """The tailnet tags a discovered node carries; [] for a static or unknown name."""
+    with _guard:
+        return list((_peers.get(name) or {}).get("tags") or [])
+
+
 def max_batch_for(name: str) -> int | None:
     """Per-node image cap: the first `max_batch_by_tag` entry matching one of the
     node's tags wins, else the flat `max_batch`, else None (unlimited)."""

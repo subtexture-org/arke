@@ -233,3 +233,50 @@ def test_recreated_container_wins_over_its_ghost():
     # reversed order gives the same answer
     status["Peer"] = dict(reversed(list(status["Peer"].items())))
     assert parse_peers(status, tag="tag:forge", port=8000)["forge-x"]["url"] == "http://100.95.188.108:8000"
+
+
+def test_fastest_order_puts_the_ranked_fast_cards_first(monkeypatch):
+    """render_pool.order: fastest — the 5090s take every job they fit, the local box
+    next, the 3090s soak up overflow; an unranked node goes last. Rob, 2026-09-04:
+    with every flight at batch 4, best-fit left the 5090s answering only health polls."""
+    from arke import discovery, relay, config
+    import time
+    peers = discovery.parse_peers({"Peer": {
+        "a": {"HostName": "forge-3090", "TailscaleIPs": ["100.64.0.21"], "Online": True,
+              "Tags": ["tag:forge", "tag:forge-3090"]},
+        "b": {"HostName": "forge-5090", "TailscaleIPs": ["100.64.0.20"], "Online": True,
+              "Tags": ["tag:forge", "tag:forge-5090"]},
+        "c": {"HostName": "forge-mystery", "TailscaleIPs": ["100.64.0.22"], "Online": True,
+              "Tags": ["tag:forge"]},
+    }}, tag="tag:forge", port=8000)
+    for p in peers.values():
+        p["ready"] = True
+    monkeypatch.setattr(discovery, "_peers", peers)
+    monkeypatch.setattr(discovery, "_peers_at", time.time())
+    monkeypatch.setattr(discovery, "spec", lambda: {
+        "pool": True, "max_batch_by_tag": {"tag:forge-3090": 4, "tag:forge-5090": 6}})
+    cfg = {"render_servers": {"clxbox": "http://clxbox.local:7860"},
+           "render_server_limits": {"clxbox": {"max_batch": 4}},
+           "render_pool": {"enabled": ["clxbox"], "order": "fastest",
+                           "speed_rank": {"tag:forge-5090": 1, "clxbox": 2, "tag:forge-3090": 3}},
+           "active": "clxbox"}
+
+    def fake_get(*keys, default=None):
+        node = cfg
+        for k in keys:
+            if not isinstance(node, dict) or k not in node:
+                return default
+            node = node[k]
+        return node
+    monkeypatch.setattr(config, "get", fake_get)
+    monkeypatch.setattr(relay, "_backend_locks", {})
+
+    assert relay._dispatch_order() == ["forge-5090", "clxbox", "forge-3090", "forge-mystery"]
+    # a batch-4 job lands on the 5090 first; the next, with the 5090 busy, on the local box
+    assert relay.acquire_render_backend(images=4) == "forge-5090"
+    assert relay.acquire_render_backend(images=4) == "clxbox"
+    # best_fit is still there when asked for by name
+    cfg["render_pool"]["order"] = "best_fit"
+    monkeypatch.setattr(relay, "_backend_locks", {})
+    order = relay._dispatch_order()
+    assert order.index("forge-5090") > order.index("forge-3090")   # the uncapped mystery node is last

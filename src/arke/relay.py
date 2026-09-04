@@ -192,10 +192,38 @@ def _dispatch_order() -> list[str]:
     3090s for small batch, only rendering 1 on the 4090/5090 when there's nothing
     else"). Off → plain pool order, exactly as before."""
     names = pool_names()
-    if not config.get("render_pool", "best_fit", default=True):
-        return names
     inf = float("inf")
-    return sorted(names, key=lambda n: (server_max_batch(n) if server_max_batch(n) is not None else inf))
+
+    def cap(n):
+        c = server_max_batch(n)
+        return c if c is not None else inf
+
+    mode = config.get("render_pool", "order", default=None)
+    if mode is None:                       # the older boolean, kept honest
+        mode = "best_fit" if config.get("render_pool", "best_fit", default=True) else "pool"
+    if mode == "pool":
+        return names
+    if mode == "fastest":
+        # FASTEST FIRST (Rob, 2026-09-04: "the two 5090s seem to just be trying to
+        # reach out ... they aren't doing anything"). Once every flight is the same
+        # size — Horae sends batch 4 — best-fit never reaches the cap-6 cards: a
+        # cap-4 card is almost always free when a job lands, so the fastest, most
+        # expensive cards only ever answer health polls. `render_pool.speed_rank`
+        # is the operator's word on who is fastest (lower first), matched by
+        # backend name or by tailnet tag; unranked backends go last, and within a
+        # rank the tighter cap wins so a big card still yields to an equal-speed
+        # small one. Best-fit stays available as `order: best_fit`.
+        from . import discovery
+        rank = config.get("render_pool", "speed_rank", default={}) or {}
+
+        def speed(n):
+            if n in rank and rank[n] is not None:
+                return float(rank[n])
+            tagged = [float(rank[t]) for t in discovery.tags_of(n)
+                      if t in rank and rank[t] is not None]
+            return min(tagged) if tagged else inf
+        return sorted(names, key=lambda n: (speed(n), cap(n)))
+    return sorted(names, key=cap)
 
 
 def pool_by_cap() -> dict:
