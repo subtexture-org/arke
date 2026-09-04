@@ -15,10 +15,15 @@
 #   REPLICAS=5 PRIORITY=low ./deploy-salad.sh
 #
 # One group per SPEED CLASS (Rob, 2026-09-03), each advertising its class tag so
-# Arke's max_batch_by_tag caps it (3090-class → 1, 4090 → 4, 5090 → 6):
-#   forge-3090: 3090, 3090 Ti, 5090 Laptop   (24GB, no fp8 or laptop-limited)
-#   forge-4090: 4090                          (24GB)
-#   forge-5090: 5090                          (32GB)
+# Arke's max_batch_by_tag caps it. Caps were MEASURED once the 125 s gateway wall
+# was gone (2026-09-04, a real 3090 @1536×1536, 12 steps): b1 115 s, b2 180 s,
+# b3 233 s, b4 278 s, b5 339 s, no memory cliff found. The old caps were about the
+# wall, never the cards. Fleet strategy (Rob, 2026-09-04): 3090s are cheap and
+# plentiful, 4090s rarely fill — so:
+#   forge-3090: 3090, 3090 Ti ONLY (the 5090 Laptop class is OUT — it died on
+#               batches on 2026-09-02 and was never re-tested)   cap 4, ×6
+#   forge-5090: 5090                                              cap 6, ×4
+#   forge-4090: DELETED 2026-09-04 (held quota it never filled)
 set -euo pipefail
 
 : "${SALAD_API_KEY:?}"; : "${SALAD_ORG:?}"; : "${SALAD_PROJECT:?}"
@@ -82,7 +87,7 @@ echo "created — no gateway; watch \`tailscale status\` for forge-* peers, and 
 # gpu_classes (verified live 2026-09-03 against org repolex-ai), low-priority $/hr:
 #   851399fb-7329-4195-a042-d6514b28cf33 = RTX 5090 32GB       $0.31   49s per batch-3 (cap 6, test 8)
 #   ed563892-aacd-40f5-80b7-90c9be6c759b = RTX 4090 24GB       $0.207  ~80s per batch-3 (cap 3)
-#   a5db5c50-cbcb-4596-ae80-6a0c8090d80f = RTX 3090 24GB       $0.143  no fp8 → dequant; cap 1
-#   9998fe42-04a5-4807-b3a5-849943f16c38 = RTX 3090 Ti 24GB    $0.16   ~10% over 3090; cap 1
-#   83ef776e-ce34-4d89-8cf9-81898f1416fa = RTX 5090 Laptop 24GB $0.16  ~3090-class; cap 1
-#     (batch 3 on the laptop killed 12 of 14 flights on 2026-09-02 — never above 1-2)
+#   a5db5c50-cbcb-4596-ae80-6a0c8090d80f = RTX 3090 24GB       $0.143  cap 4 (measured b5 fine); ~70 s/img @1536 in batch 4
+#   9998fe42-04a5-4807-b3a5-849943f16c38 = RTX 3090 Ti 24GB    $0.16   ~10% over 3090; cap 4
+#   83ef776e-ce34-4d89-8cf9-81898f1416fa = RTX 5090 Laptop 24GB $0.16  NOT USED — killed 12 of 14
+#     batch-3 flights on 2026-09-02 under the old wall; untested since. Test alone before readmitting.
