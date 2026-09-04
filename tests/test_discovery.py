@@ -212,3 +212,24 @@ def test_reshape_honors_door_capacity(monkeypatch):
         assert relay.acquire_reshaped(4) is None       # the one real machine is taken
     finally:
         relay._lock_for(first[0]).release()
+
+
+def test_recreated_container_wins_over_its_ghost():
+    """Same HostName twice: the stale offline entry (listed LAST) must not shadow
+    the live one. The 2026-09-04 case: Arke rendered into 100.101.173.68 for 20 min."""
+    from arke.discovery import parse_peers
+    status = {"Peer": {
+        "a": {"HostName": "forge-x", "DNSName": "forge-x-1.ts.net.", "Online": True,
+              "TailscaleIPs": ["100.95.188.108"], "Tags": ["tag:forge"],
+              "LastHandshake": "2026-09-03T18:47:24-07:00"},
+        "b": {"HostName": "forge-x", "DNSName": "forge-x.ts.net.", "Online": False,
+              "TailscaleIPs": ["100.101.173.68"], "Tags": ["tag:forge"],
+              "LastHandshake": "0001-01-01T00:00:00Z"},
+    }}
+    got = parse_peers(status, tag="tag:forge", port=8000)
+    assert list(got) == ["forge-x"]
+    assert got["forge-x"]["url"] == "http://100.95.188.108:8000" and got["forge-x"]["online"]
+    assert "_hs" not in got["forge-x"]
+    # reversed order gives the same answer
+    status["Peer"] = dict(reversed(list(status["Peer"].items())))
+    assert parse_peers(status, tag="tag:forge", port=8000)["forge-x"]["url"] == "http://100.95.188.108:8000"

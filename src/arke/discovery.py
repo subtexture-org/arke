@@ -86,6 +86,19 @@ def parse_peers(status: dict, *, tag: str, port: int) -> dict[str, dict]:
             continue
         name = str(peer.get("HostName") or "").strip() \
             or str(peer.get("DNSName") or "").split(".")[0] or ips[0]
+        # ONE HOSTNAME, TWO PEERS (found live 2026-09-04): a recreated Salad container
+        # joins as a NEW node with the same hostname (DNSName gets a -1/-2 suffix) and
+        # the old, offline entry lingers until Tailscale reaps the ephemeral key.
+        # Dict order put the stale one last, Arke kept its address, every render
+        # went to a ghost. Prefer the online peer; among online ones, the newest
+        # handshake. An offline peer never displaces anything.
+        prev = found.get(name)
+        if prev is not None:
+            new_online = bool(peer.get("Online"))
+            if not new_online:
+                continue
+            if prev["online"] and str(peer.get("LastHandshake") or "") <= prev.get("_hs", ""):
+                continue
         found[name] = {
             "url": f"http://{ips[0]}:{port}",
             "ip": ips[0],
@@ -93,7 +106,10 @@ def parse_peers(status: dict, *, tag: str, port: int) -> dict[str, dict]:
             "online": bool(peer.get("Online")),
             "ready": False,
             "error": None,
+            "_hs": str(peer.get("LastHandshake") or ""),
         }
+    for p in found.values():
+        p.pop("_hs", None)
     return found
 
 
