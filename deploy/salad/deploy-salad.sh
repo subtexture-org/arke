@@ -14,15 +14,22 @@
 #   GPU_CLASSES='["<id>","<id>"]' TS_TAG=tag:forge,tag:forge-3090 \
 #   REPLICAS=5 PRIORITY=low ./deploy-salad.sh
 #
-# One group per SPEED CLASS (Rob, 2026-09-03), each advertising its class tag so
+# One group per SPEED CLASS (2026-09-03), each advertising its class tag so
 # Arke's max_batch_by_tag caps it. Caps were MEASURED once the 125 s gateway wall
 # was gone (2026-09-04, a real 3090 @1536×1536, 12 steps): b1 115 s, b2 180 s,
 # b3 233 s, b4 278 s, b5 339 s, no memory cliff found. The old caps were about the
-# wall, never the cards. Fleet strategy (Rob, 2026-09-04): 3090s are cheap and
+# wall, never the cards. Fleet strategy (2026-09-04): 3090s are cheap and
 # plentiful, 4090s rarely fill — so:
 #   forge-3090: 3090, 3090 Ti ONLY (the 5090 Laptop class is OUT — it died on
 #               batches on 2026-09-02 and was never re-tested)   cap 4, ×5
 #   forge-5090: 5090                                              cap 6, ×2 (was 4 → 3 → 2 on 2026-09-04)
+#   forge-3090-batch (2026-09-06): the same 3090/3090 Ti classes at Salad's "batch"
+#               priority — the lowest tier, $0.09/$0.10 vs $0.143/$0.16 at low (~37%
+#               cheaper). 3090s have never been short, so instances move here from
+#               forge-3090 a few at a time. Created with REPLICAS=0 PRIORITY=batch;
+#               mapped to tag:forge-3090 in arke.yml salad_groups (Arke reads that map
+#               at start — restart Arke before the first instance moves, or the node
+#               wears every class tag it advertises).
 #   quota 7/10 — three slots held back for the perception rig (Soul/Note/salad-perception-plan)
 #   forge-4090: DELETED 2026-09-04 (held quota it never filled)
 set -euo pipefail
