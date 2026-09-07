@@ -237,8 +237,8 @@ def test_recreated_container_wins_over_its_ghost():
 
 def test_fastest_order_puts_the_ranked_fast_cards_first(monkeypatch):
     """render_pool.order: fastest — the 5090s take every job they fit, the local box
-    next, the 3090s soak up overflow; an unranked node goes last. Rob, 2026-09-04:
-    with every flight at batch 4, best-fit left the 5090s answering only health polls."""
+    next, the 3090s soak up overflow; an unranked node goes last. 2026-09-04: with
+    every flight at batch 4, best-fit left the 5090s answering only health polls."""
     from arke import discovery, relay, config
     import time
     peers = discovery.parse_peers({"Peer": {

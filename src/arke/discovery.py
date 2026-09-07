@@ -1,6 +1,6 @@
 """arke.discovery — render servers that announce THEMSELVES.
 
-WHY (Rob, 2026-09-02): every Salad node sat behind ONE public gateway hostname,
+WHY (2026-09-02): every Salad node sat behind ONE public gateway hostname,
 guarded by one org-wide API key — the same key that runs the billing. Anyone
 holding it had the whole forge web UI, a writable /options, and /internal/sysinfo.
 And because the gateway is a single door, Arke had to invent N names for it and

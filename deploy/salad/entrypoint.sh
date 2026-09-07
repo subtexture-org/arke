@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # salad-forge v2.2 entrypoint — VRAM guard, tailnet join, allowlisting proxy, forge.
 #
-# What changed from v2.1 (2026-09-02, Rob: "lock down the salad boxes"):
+# What changed from v2.1 (2026-09-02, the lock-down):
 #   - forge binds 127.0.0.1 and demands --api-auth; nothing reaches it but nginx
 #   - nginx on :8000 passes seven sdapi paths and 404s the rest (nginx.conf.template)
 #   - the node joins the tailnet (userspace tailscaled, no /dev/net/tun) so Arke

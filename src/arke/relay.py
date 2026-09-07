@@ -188,9 +188,8 @@ def _dispatch_order() -> list[str]:
     (on): tightest fit first — backends sorted by their max_batch cap ascending,
     uncapped last, pool order preserved within a cap. So a batch-1 job lands on a
     3090 while the 5090s stay free for the batch-6 behind it, and a big card takes
-    small work only when nothing smaller is free (Rob, 2026-09-03: "priority to the
-    3090s for small batch, only rendering 1 on the 4090/5090 when there's nothing
-    else"). Off → plain pool order, exactly as before."""
+    small work only when nothing smaller is free (2026-09-03). Off → plain pool
+    order, exactly as before."""
     names = pool_names()
     inf = float("inf")
 
@@ -204,9 +203,8 @@ def _dispatch_order() -> list[str]:
     if mode == "pool":
         return names
     if mode == "fastest":
-        # FASTEST FIRST (Rob, 2026-09-04: "the two 5090s seem to just be trying to
-        # reach out ... they aren't doing anything"). Once every flight is the same
-        # size — Horae sends batch 4 — best-fit never reaches the cap-6 cards: a
+        # FASTEST FIRST (2026-09-04). Once every flight is the same size — Horae
+        # sends batch 4 — best-fit never reaches the cap-6 cards: a
         # cap-4 card is almost always free when a job lands, so the fastest, most
         # expensive cards only ever answer health polls. `render_pool.speed_rank`
         # is the operator's word on who is fastest (lower first), matched by
@@ -318,7 +316,7 @@ def acquire_reshaped(images: int) -> tuple[str, int, int] | None:
     response with every image and its own receipt — Arke changes only how the
     work is staged, never what is rendered, and merges nothing.
 
-    WHY (Rob, 2026-09-03): Horae claims lowest-id first and requeues a 503 with
+    WHY (2026-09-03): Horae claims lowest-id first and requeues a 503 with
     no attempt burned. Six batch-6 rows at the head of the queue with no 5090
     online would have every worker cycling claim→503→requeue on the same six rows
     forever — a head-of-line block that stops the whole soul. Rendering them

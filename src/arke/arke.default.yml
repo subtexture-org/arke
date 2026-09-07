@@ -27,8 +27,13 @@ active: "clxbox"
 # Upscale (extra-single-image) always stays pinned to `active` regardless of the pool.
 # render_pool:
 #   enabled: ["clxbox", "runpod"]
-#   best_fit: true    # try the tightest max_batch fit first (small jobs → small cards),
-#                     # so big cards stay free for big batches. false = plain pool order.
+#   order: best_fit   # best_fit: tightest max_batch fit first (small jobs → small cards)
+#                     # fastest:  speed_rank order (lower first), tighter cap within a rank
+#                     # pool:     plain list order
+#   speed_rank:       # for order: fastest — by backend name or by tailnet tag
+#     "tag:forge-5090": 1
+#     clxbox: 2
+#     "tag:forge-3090": 3
 #   reshape: true     # a job no backend can take in one pass (batch 6, no 5090 online)
 #                     # is restaged as batch_size × n_iter on the biggest FREE card —
 #                     # forge renders the passes and returns one response; Arke changes
@@ -69,7 +74,17 @@ timeouts:
 #     api_auth: "forge:<secret>"     # the node's forge --api-auth, sent as Basic
 #     pool: true
 #     max_batch: 3
-#     max_batch_by_tag:
-#       "tag:forge-laptop": 2
+#     max_batch_by_tag:          # the FIRST entry matching one of the node's tags wins
+#       "tag:forge-3090": 5
+#       "tag:forge-5090": 6
 #     refresh_seconds: 15
 #     bin: "/opt/homebrew/bin/tailscale"
+#     salad_groups:              # every node advertises the auth key's whole tag set, so
+#       org: repolex-ai          # ask Salad which group (class) each machine is in and
+#       project: m3rc-magic      # keep only that class tag (read at start; restart to change)
+#       api_key_file: ~/.config/arke/salad-api-key
+#       refresh_seconds: 60
+#       tags:                    # Salad group name → the class tag it means
+#         forge-3090: "tag:forge-3090"
+#         forge-3090-batch: "tag:forge-3090"   # same cards at Salad "batch" (lowest) priority
+#         forge-5090: "tag:forge-5090"

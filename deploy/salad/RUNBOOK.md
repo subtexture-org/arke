@@ -95,7 +95,7 @@ only lock. `socat` forwarded everything. And the org key is the billing key.
 | 5 names → 1 gateway, capacity probe against api.salad.com | each node is its own name (`forge-<SALAD_MACHINE_ID>`); Arke discovers by tag (`arke.discovery`) |
 | 125 s gateway wall | none — it was the gateway's timeout |
 
-## One-time setup (Rob, Tailscale admin console)
+## One-time setup (Tailscale admin console)
 
 1. **Tag owner.** In the ACL policy: `"tagOwners": {"tag:forge": ["autogroup:admin"]}`.
 2. **ACL.** Forge nodes must accept from the Mac and reach nothing:

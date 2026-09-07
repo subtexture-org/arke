@@ -21,8 +21,8 @@
 # wall, never the cards. Fleet strategy (2026-09-04): 3090s are cheap and
 # plentiful, 4090s rarely fill — so:
 #   forge-3090: 3090, 3090 Ti ONLY (the 5090 Laptop class is OUT — it died on
-#               batches on 2026-09-02 and was never re-tested)   cap 4, ×5
-#   forge-5090: 5090                                              cap 6, ×2 (was 4 → 3 → 2 on 2026-09-04)
+#               batches on 2026-09-02 and was never re-tested)   cap 5 (arke.yml max_batch_by_tag)
+#   forge-5090: 5090                                              cap 6; stopped at 0 replicas since 2026-09-05
 #   forge-3090-batch (2026-09-06): the same 3090/3090 Ti classes at Salad's "batch"
 #               priority — the lowest tier, $0.09/$0.10 vs $0.143/$0.16 at low (~37%
 #               cheaper). 3090s have never been short, so instances move here from
@@ -30,7 +30,8 @@
 #               mapped to tag:forge-3090 in arke.yml salad_groups (Arke reads that map
 #               at start — restart Arke before the first instance moves, or the node
 #               wears every class tag it advertises).
-#   quota 7/10 — three slots held back for the perception rig (Soul/Note/salad-perception-plan)
+#   quota: 10 replicas across ALL groups, running or not — the render groups share it
+#               with the perception group (iris/deploy/salad-percept, 2 replicas)
 #   forge-4090: DELETED 2026-09-04 (held quota it never filled)
 set -euo pipefail
 
@@ -95,7 +96,7 @@ echo "created — no gateway; watch \`tailscale status\` for forge-* peers, and 
 # gpu_classes (verified live 2026-09-03 against org repolex-ai), low-priority $/hr:
 #   851399fb-7329-4195-a042-d6514b28cf33 = RTX 5090 32GB       $0.31   49s per batch-3 (cap 6, test 8)
 #   ed563892-aacd-40f5-80b7-90c9be6c759b = RTX 4090 24GB       $0.207  ~80s per batch-3 (cap 3)
-#   a5db5c50-cbcb-4596-ae80-6a0c8090d80f = RTX 3090 24GB       $0.143  cap 4 (measured b5 fine); ~70 s/img @1536 in batch 4
-#   9998fe42-04a5-4807-b3a5-849943f16c38 = RTX 3090 Ti 24GB    $0.16   ~10% over 3090; cap 4
+#   a5db5c50-cbcb-4596-ae80-6a0c8090d80f = RTX 3090 24GB       $0.143  cap 5 (measured b5 339 s); $0.09 at batch priority
+#   9998fe42-04a5-4807-b3a5-849943f16c38 = RTX 3090 Ti 24GB    $0.16   ~10% over 3090; cap 5; $0.10 at batch priority
 #   83ef776e-ce34-4d89-8cf9-81898f1416fa = RTX 5090 Laptop 24GB $0.16  NOT USED — killed 12 of 14
 #     batch-3 flights on 2026-09-02 under the old wall; untested since. Test alone before readmitting.
