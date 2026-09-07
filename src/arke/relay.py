@@ -26,6 +26,8 @@ passthrough still go to `active` only — dispatch applies to GPU work alone.
 """
 from __future__ import annotations
 
+import json
+
 import datetime as _dt
 import http.client as _http_client
 import sys
@@ -380,10 +382,22 @@ def relay(upstream_path: str, *, method: str = "GET", body: bytes | None = None,
     base = server_url(name)
     url = base + "/" + upstream_path.strip("/") + (f"?{query}" if query else "")
 
+    # Images and pixels per request ride on the log line so cost per image per
+    # machine class can be computed from this log alone (joined with the Salad
+    # instance samples in ~/.config/arke/fleet-samples.csv).
+    shape = ""
+    if method == "POST" and body and upstream_path.strip("/").endswith(("txt2img", "img2img")):
+        try:
+            j = json.loads(body)
+            n = int(j.get("batch_size", 1) or 1) * int(j.get("n_iter", 1) or 1)
+            shape = f" images={n} px={int(j.get('width', 0) or 0)}x{int(j.get('height', 0) or 0)}"
+        except (ValueError, TypeError, AttributeError):
+            shape = ""
+
     def _log(outcome: str, elapsed: float):
         ts = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="milliseconds")
         print(f"arke-req {ts} {method} {upstream_path.strip('/')} [{name}] {outcome} "
-              f"{elapsed:.2f}s {url}", file=sys.stderr)
+              f"{elapsed:.2f}s{shape} {url}", file=sys.stderr)
 
     headers = {"Content-Type": content_type} if content_type else {}
     headers.update(server_headers(name))
