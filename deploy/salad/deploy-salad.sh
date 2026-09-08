@@ -81,6 +81,11 @@ curl -sS -X POST "$API" \
   "autostart_policy": true,
   "restart_policy": "always",
   "replicas": ${REPLICAS},
+  "liveness_probe": {
+    "http": { "path": "/healthz", "port": 8000, "scheme": "http", "headers": [] },
+    "initial_delay_seconds": 60, "period_seconds": 30, "timeout_seconds": 10,
+    "success_threshold": 1, "failure_threshold": 5
+  },
   "startup_probe": {
     "http": { "path": "/healthz", "port": 8000, "scheme": "http", "headers": [] },
     "initial_delay_seconds": 60,
