@@ -40,6 +40,7 @@ set -euo pipefail
 : "${TS_AUTHKEY:?}"; : "${FORGE_API_AUTH:?}"
 : "${GROUP_NAME:?}"; : "${IMAGE:?}"; : "${GPU_CLASSES:?JSON list of gpu class ids}"
 REPLICAS="${REPLICAS:-5}"; PRIORITY="${PRIORITY:-low}"; TS_TAG="${TS_TAG:-tag:forge}"
+MEMORY_MB="${MEMORY_MB:-16384}"   # system RAM per machine; 16 GB swapped under this checkpoint, 24 GB is the 2026-09-11 test
 # TS_DEBUG_MTU (2026-09-04, found live): the path from the Mac to a Salad node carries
 # ~1208-byte packets and drops 1228+. Tailscale's default tun MTU is 1280, so every
 # response bigger than one packet (GET /options, any render) vanished while
@@ -63,7 +64,7 @@ curl -sS -X POST "$API" \
     "image_caching": true,
     "resources": {
       "cpu": 8,
-      "memory": 16384,
+      "memory": ${MEMORY_MB},
       "shm_size": 64,
       "gpu_classes": ${GPU_CLASSES}
     },
