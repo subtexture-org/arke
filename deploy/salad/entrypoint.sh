@@ -61,9 +61,10 @@ nginx -c /etc/nginx/forge.conf -g 'daemon off;' &
 
 # ── forge, loopback only, credentialed ───────────────────────────────────────
 cd /app/forge-neo
-SAGE_FLAG=""
-python -c "import sageattention" 2>/dev/null && SAGE_FLAG="--sage"
-echo "launching forge (sage: ${SAGE_FLAG:-off}) on 127.0.0.1:7860, api-auth on"
+# sageattention is baked into the image (Dockerfile.layered); --sage makes forge use it
+# and --cuda-malloc takes the allocator hint forge prints at boot. Without --sage forge
+# silently falls back to PyTorch attention, which is several times slower on every card.
+echo "launching forge (sage + cuda-malloc) on 127.0.0.1:7860, api-auth on"
 exec python launch.py -f --server-name 127.0.0.1 --port 7860 \
      --api --api-auth "$FORGE_API_AUTH" \
-     --disable-extra-extensions $SAGE_FLAG
+     --disable-extra-extensions --sage --cuda-malloc
