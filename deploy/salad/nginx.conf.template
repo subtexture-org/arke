@@ -53,6 +53,15 @@ http {
             proxy_pass http://forge/internal/ping;
         }
 
+        # ── forge's console output, read-only, same credential ─────────────
+        location = /forge.log {
+            limit_except GET { deny all; }
+            auth_basic "forge";
+            auth_basic_user_file /etc/nginx/.htpasswd;
+            alias /var/log/forge.log;
+            default_type text/plain;
+        }
+
         # ── everything else does not exist ─────────────────────────────────
         location / { return 404 '{"detail":"not found"}'; }
     }

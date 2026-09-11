@@ -64,7 +64,13 @@ cd /app/forge-neo
 # sageattention is baked into the image (Dockerfile.layered); --sage makes forge use it
 # and --cuda-malloc takes the allocator hint forge prints at boot. Without --sage forge
 # silently falls back to PyTorch attention, which is several times slower on every card.
-echo "launching forge (sage + cuda-malloc) on 127.0.0.1:7860, api-auth on"
-exec python launch.py -f --server-name 127.0.0.1 --port 7860 \
+# Forge's own console output (the s/it progress bars) is the speed metric. It is kept
+# in /var/log/forge.log and served read-only at :8000/forge.log behind the same
+# credential, so it can be read from the tailnet instead of only in Salad's portal.
+printf '%s:%s\n' "${FORGE_API_AUTH%%:*}" "$(openssl passwd -apr1 "${FORGE_API_AUTH#*:}")" > /etc/nginx/.htpasswd
+chmod 644 /etc/nginx/.htpasswd
+export FORGE_API_AUTH
+echo "launching forge (sage + cuda-malloc) on 127.0.0.1:7860, api-auth on; console -> /var/log/forge.log"
+exec bash -o pipefail -c 'python launch.py -f --server-name 127.0.0.1 --port 7860 \
      --api --api-auth "$FORGE_API_AUTH" \
-     --disable-extra-extensions --sage --cuda-malloc
+     --disable-extra-extensions --sage --cuda-malloc 2>&1 | tee -a /var/log/forge.log'
