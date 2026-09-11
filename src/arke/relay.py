@@ -390,7 +390,8 @@ def relay(upstream_path: str, *, method: str = "GET", body: bytes | None = None,
         try:
             j = json.loads(body)
             n = int(j.get("batch_size", 1) or 1) * int(j.get("n_iter", 1) or 1)
-            shape = f" images={n} px={int(j.get('width', 0) or 0)}x{int(j.get('height', 0) or 0)}"
+            shape = (f" images={n} batch={int(j.get('batch_size', 1) or 1)} steps={int(j.get('steps', 0) or 0)}"
+                     f" px={int(j.get('width', 0) or 0)}x{int(j.get('height', 0) or 0)}")
         except (ValueError, TypeError, AttributeError):
             shape = ""
 
