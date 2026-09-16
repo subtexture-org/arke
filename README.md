@@ -17,11 +17,21 @@ Iris sees; Arke paints.
 - **Perimeter**: only Iris calls Arke (bound to 127.0.0.1); Arke is the only thing that
   talks to the forges. Internal subtexture callers go through Iris.
 
-## What it deliberately is not (v0.1)
+## What it does since v0.2
 
-No queueing, no GPU guard, no recipe engine, no payload inspection. Arke is a dumb,
-honest pipe — the one-GPU invariant and the `/options` family-defaults fill live in
-Iris, its sole caller.
+- **The render pool**: GPU POSTs (txt2img / img2img) dispatch across `render_pool.enabled`
+  plus every node `arke.discovery` finds on the tailnet, one job per backend at a time
+  (the per-box lock lives here, where the backend is chosen). All busy → Arke's own 503
+  `reason: busy`; a job no card can take in one pass is restaged as `batch_size × n_iter`
+  on the biggest free card, or refused as `reason: oversize` when reshaping is off.
+- **Discovery**: forge nodes join the tailnet with a tag; Arke admits each one as its own
+  named backend once its `/healthz` answers, and reads the Salad group map to give each
+  node its one true class tag (`max_batch_by_tag`, `speed_rank`).
+
+## What it deliberately is not
+
+No queueing, no recipe engine, no payload inspection beyond the image count of a GPU
+POST. The `/options` family-defaults fill stays in Iris, its sole caller.
 
 ## Run
 
@@ -34,8 +44,8 @@ Config: packaged defaults + deep-merged override at `$ARKE_CONFIG` → `./arke.y
 `~/.config/arke/arke.yml`.
 
 ```
-GET  /health              Arke liveness + current pointing (never probes the forge)
-GET  /servers             named servers + active
+GET  /health              Arke liveness, pointing, pool, busy, discovered nodes (never probes the forge)
+GET  /servers             named servers + active + pool + busy + discovered
 POST /servers/active      switch, persisted
 *    /forge-neo/{path}    the passthrough
 ```

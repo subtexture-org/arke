@@ -3,9 +3,9 @@
 **Author:** m3rcurial (Iris/Arke)
 **Date:** 2026-07-16
 **Status:** BUILT (v0.1) — this doc records the shape and the deliberate omissions.
-**Named by:** Rob, 2026-07-16 — Arke, Iris's mythological twin sister, the second bow.
+**Named by:** goodlux, 2026-07-16 — Arke, Iris's mythological twin sister, the second bow.
 
-## The brief (Rob, verbatim intent)
+## The brief (goodlux, 2026-07-16)
 
 Standalone server, own port **:1216**. The **outer perimeter for the rendering
 servers** — its main purpose is switching between forge-neo servers:
@@ -22,7 +22,7 @@ Arke is **only accessed by Iris** (locked in: bind 127.0.0.1). It passes through
 ```
 
 Other than the prefix, **match sdapi exactly**. (`forge-neo/` supersedes the earlier
-`neoforge/` naming — Rob, 2026-07-16.) Future rendering tools front through Arke the
+`neoforge/` naming — goodlux, 2026-07-16.) Future rendering tools front through Arke the
 same way. Internal subtexture callers pass through Iris.
 
 ## Shape

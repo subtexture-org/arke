@@ -74,7 +74,7 @@ $0.0050 RunPod baseline, and time-to-serving after each reallocation.
 
 ---
 
-# v2.2 — locked down, on the tailnet (2026-09-02, built; NOT yet deployed)
+# v2.2 — locked down, on the tailnet (2026-09-02; deployed 2026-09-03)
 
 ## Why
 
@@ -137,6 +137,18 @@ disk — Docker.raw grew to 104 GB — and the retry pulled at 2.8 MB/s):
 4. Terminate the pod.
 
 `build-pod.sh` (buildah) is kept as history only — buildah cannot run on RunPod.
+
+## Image lineage after v2.2
+
+| tag | on top of | what changed |
+|---|---|---|
+| `v2.3-f27709a4` | v2.2 | `Dockerfile.layered`: SageAttention 2.2.0 built for 8.6 / 8.9 / 12.0; entrypoint runs forge with `--sage --cuda-malloc` (v2.2 ran PyTorch attention on every card) |
+| `v2.5-f27709a4` | v2.3 | forge's console teed to `/var/log/forge.log`, served read-only at `:8000/forge.log` behind the API credential — the s/it readout is the speed metric |
+| `v2.4-int8` | v2.3 | `Dockerfile.int8`: an INT8 comfy_quant checkpoint pinned (3090 class test) |
+| `v2.6-int8cr` | v2.5 | `Dockerfile.int8cr`: KREA 2 Turbo INT8 ConvRot checkpoint pinned (3090 class test) |
+
+One group per class tag (`deploy-salad.sh` header); `MEMORY_MB` matters — a 16 GB host
+swaps under this checkpoint on a 3090 and renders at a third of its speed.
 
 ## Cutover (when the fleet is quiet)
 

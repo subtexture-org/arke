@@ -14,11 +14,9 @@
 
 FROM runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404
 
-# socat bridges Salad's IPv6-only gateway to forge's IPv4 bind (the one
-# integration landmine — see Soul/Exploration/salad-render-trial.md).
-# v2.2 (2026-09-02): socat is gone — it forwarded :8000 straight to forge and gave
-# anyone past the gateway the whole UI. nginx is the allowlisting front (seven paths,
-# see nginx.conf.template); gettext-base supplies envsubst for its one secret;
+# v2.2 (2026-09-02): nginx is the allowlisting front on :8000 (seven sdapi paths, see
+# nginx.conf.template) — the socat forward it replaced gave anyone past the gateway the
+# whole UI. gettext-base supplies envsubst for nginx's one secret;
 # tailscale (static build, pinned) lets the node join the tailnet from inside the
 # container in userspace mode, so Arke reaches it directly and the gateway can be off.
 ARG TAILSCALE_VERSION=1.102.3
@@ -54,6 +52,6 @@ COPY nginx.conf.template /etc/nginx/forge.conf.template
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
-# 8000 = the IPv6 socat front door Salad's gateway connects to.
-EXPOSE 8000   # nginx; forge itself is loopback-only
+# 8000 = nginx; forge itself is loopback-only.
+EXPOSE 8000
 ENTRYPOINT ["/entrypoint.sh"]
