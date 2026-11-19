@@ -41,6 +41,11 @@ uv sync
 .venv/bin/arke stop    # ends the running Arke and waits for it to exit
 ```
 
+Arke appends its log to `~/.local/state/arke/arke.log`. With `fleet_sampler.enabled`
+it also records which Salad machines are up, every few minutes, into
+`~/.local/state/arke/fleet-samples.csv`; `scripts/fleet_report.py` turns the two
+files into cost per image.
+
 Config: packaged defaults + deep-merged override at `$ARKE_CONFIG` → `./arke.yml` →
 `~/.config/arke/arke.yml`.
 

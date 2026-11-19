@@ -22,6 +22,13 @@ _USER_PATH = Path.home() / ".config" / "arke" / "arke.yml"
 _cache: dict | None = None
 
 
+def state_dir() -> Path:
+    """Where Arke writes its log and the fleet samples: $XDG_STATE_HOME/arke, which
+    is ~/.local/state/arke unless the variable is set (goodlux, 2026-11-19: the
+    squad's apps follow the XDG layout; config stays in ~/.config/arke)."""
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "arke"
+
+
 def _deep_merge(base: dict, override: dict) -> dict:
     out = dict(base)
     for k, v in override.items():

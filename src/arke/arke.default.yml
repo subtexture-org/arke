@@ -88,3 +88,15 @@ timeouts:
 #         forge-3090: "tag:forge-3090"
 #         forge-3090-batch: "tag:forge-3090"   # same cards at Salad "batch" (lowest) priority
 #         forge-5090: "tag:forge-5090"
+
+
+# Record which Salad machines are up, every few minutes, into
+# ~/.local/state/arke/fleet-samples.csv (arke.fleet_sampler). Salad's API has no
+# history, so this file is the only source of machine-hours per group. Starts with
+# `arke start`, ends with `arke stop`.
+fleet_sampler:
+  enabled: false
+#   org: <salad organization>
+#   project: <salad project>
+#   api_key_file: ~/.config/arke/salad-api-key
+#   interval_seconds: 300

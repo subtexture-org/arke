@@ -60,6 +60,14 @@ def _start_discovery() -> None:
     discovery.start()
 
 
+@app.on_event("startup")
+def _start_fleet_sampler() -> None:
+    """Record which Salad machines are up, every few minutes — arke.fleet_sampler.
+    Background thread; idles unless fleet_sampler.enabled."""
+    from . import fleet_sampler
+    fleet_sampler.start()
+
+
 def _discovered() -> dict:
     from . import discovery
     return discovery.snapshot()
@@ -253,8 +261,51 @@ async def forge_neo(path: str, request: Request) -> Response:
     return Response(payload, status_code=status, media_type=ctype)
 
 
+class _Tee:
+    """Write to the console and to the log file, flushing each write."""
+
+    def __init__(self, stream, log) -> None:
+        self._stream, self._log = stream, log
+
+    def write(self, text: str) -> int:
+        self._stream.write(text)
+        self._log.write(text)
+        self._log.flush()
+        return len(text)
+
+    def flush(self) -> None:
+        self._stream.flush()
+        self._log.flush()
+
+    def isatty(self) -> bool:
+        return False
+
+
+def log_path():
+    return config.state_dir() / "arke.log"
+
+
 def _serve() -> None:
+    import datetime
+    import os
     import uvicorn
+    # Arke keeps its own log, appended and never truncated: scripts/fleet_report.py
+    # reads the arke-req lines back over weeks.
+    path = log_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        log = open(path, "a", buffering=1)
+        if sys.stderr.isatty():
+            sys.stdout = _Tee(sys.stdout, log)
+            sys.stderr = _Tee(sys.stderr, log)
+        else:
+            # Started by Iris or under nohup: the log is the only place it goes, so
+            # whatever captured the console does not grow a second copy.
+            sys.stdout = sys.stderr = log
+        print(f"=== arke start {datetime.datetime.now(datetime.timezone.utc).isoformat()} "
+              f"pid {os.getpid()} → {path}", file=sys.stderr)
+    except OSError as e:
+        print(f"arke: WARNING, cannot open log {path} ({e}); console only", file=sys.stderr)
     bind = config.get("server", "bind", default="127.0.0.1")
     port = int(config.get("server", "port", default=1216))
     print(f"arke: fronting {relay.active_name()!r} ({relay.servers().get(relay.active_name())}) "
