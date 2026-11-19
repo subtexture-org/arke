@@ -262,12 +262,61 @@ def _serve() -> None:
     uvicorn.run(app, host=bind, port=port, log_level="warning")
 
 
+def _stop() -> bool:
+    """End the Arke listening on server.port and wait for the PROCESS to exit, not the
+    port: uvicorn drops its listener the moment SIGTERM lands and keeps the process
+    alive until in-flight renders finish. 150 s to drain, then SIGKILL."""
+    import os
+    import signal
+    import subprocess
+    import time
+    port = int(config.get("server", "port", default=1216))
+    out = subprocess.run(["lsof", f"-tiTCP:{port}", "-sTCP:LISTEN"],
+                         capture_output=True, text=True).stdout.split()
+    if not out:
+        print(f"arke: nothing listening on :{port}")
+        return True
+    pid = int(out[0])
+    print(f"arke: stopping pid {pid} on :{port}...")
+
+    def alive() -> bool:
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return True
+    for waited in range(150):
+        if not alive():
+            print(f"arke: pid {pid} exited after {waited}s")
+            return True
+        time.sleep(1)
+    print(f"arke: pid {pid} still draining after 150s, SIGKILL", file=sys.stderr)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return True
+    for _ in range(20):
+        if not alive():
+            return True
+        time.sleep(0.5)
+    print(f"arke: ERROR, pid {pid} survived SIGKILL", file=sys.stderr)
+    return False
+
+
 def main() -> None:
-    """Single startup point: `arke start`. No other options or switches (for now —
-    a fuller CLI comes later, deliberately)."""
+    """`arke start` serves in the foreground; `arke stop` ends the running Arke
+    completely. Nothing else (goodlux, 2026-11-19: every service starts with
+    `{name} start` and stops with `{name} stop`)."""
     args = sys.argv[1:]
     if args == ["start"]:
         _serve()
+    elif args == ["stop"]:
+        raise SystemExit(0 if _stop() else 1)
     else:
-        print("usage: arke start", file=sys.stderr)
+        print("usage: arke start | stop", file=sys.stderr)
         raise SystemExit(2)

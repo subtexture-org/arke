@@ -37,7 +37,8 @@ POST. The `/options` family-defaults fill stays in Iris, its sole caller.
 
 ```
 uv sync
-.venv/bin/arke start
+.venv/bin/arke start   # serves in the foreground
+.venv/bin/arke stop    # ends the running Arke and waits for it to exit
 ```
 
 Config: packaged defaults + deep-merged override at `$ARKE_CONFIG` → `./arke.yml` →
