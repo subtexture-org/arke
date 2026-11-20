@@ -100,3 +100,10 @@ fleet_sampler:
 #   project: <salad project>
 #   api_key_file: ~/.config/arke/salad-api-key
 #   interval_seconds: 300
+
+# Generation servers that queue their own work (video today), behind /gen — see
+# arke/gen.py for the whole contract and an example block. Empty = the routes
+# answer 404 for every kind.
+gen:
+  probe_seconds: 15
+  kinds: {}

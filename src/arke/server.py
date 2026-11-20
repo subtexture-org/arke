@@ -68,6 +68,73 @@ def _start_fleet_sampler() -> None:
     fleet_sampler.start()
 
 
+@app.on_event("startup")
+def _start_gen() -> None:
+    """Watch the generation servers of each configured kind — arke.gen. Background
+    thread; idles when `gen.kinds` is empty."""
+    from . import gen
+    gen.start()
+
+
+def _gen_refusal(status: int, error: str, **extra) -> Response:
+    return Response(json.dumps({"error": error, "origin": "arke"} | extra),
+                    status_code=status, media_type="application/json")
+
+
+@app.get("/gen")
+def gen_kinds() -> dict:
+    from . import gen
+    return gen.snapshot()
+
+
+@app.get("/gen/{kind}")
+def gen_kind(kind: str) -> Response:
+    from . import gen
+    if kind not in gen.kinds():
+        return _gen_refusal(404, f"unknown kind {kind!r}", kinds=sorted(gen.kinds()))
+    return Response(json.dumps(gen.snapshot(kind)), media_type="application/json")
+
+
+async def _gen_forward(kind: str, name: str | None, path: str, request: Request) -> Response:
+    """Forward one request to a generation server, unread and unchanged. `name` None
+    means Arke picks. See arke.gen for the contract."""
+    from . import gen
+    if kind not in gen.kinds():
+        return _gen_refusal(404, f"unknown kind {kind!r}", kinds=sorted(gen.kinds()))
+    if name is None:
+        name = gen.pick(kind)
+        if name is None:
+            return _gen_refusal(503, f"no {kind} server is answering", reason="backend_down",
+                                scope="fleet", kind=kind, servers=gen.snapshot(kind)["servers"])
+    row = gen.server(kind, name)
+    if row is None:
+        return _gen_refusal(404, f"unknown {kind} server {name!r}", kind=kind,
+                            servers=gen.snapshot(kind)["servers"])
+    body = await request.body()
+    try:
+        status, payload, headers = await run_in_threadpool(
+            gen.forward, kind, name, row, path, method=request.method, body=body,
+            content_type=request.headers.get("content-type"), query=request.url.query)
+    except gen.Unreachable as e:
+        return _gen_refusal(503, f"{kind} server {name!r} did not answer: {e}",
+                            reason="backend_down", scope="fleet", kind=kind, server=name,
+                            servers=gen.snapshot(kind)["servers"])
+    return Response(payload, status_code=status, headers=headers | {"X-Arke-Server": name})
+
+
+_GEN_METHODS = ["GET", "POST", "PUT", "DELETE"]
+
+
+@app.api_route("/gen/{kind}/pick/{path:path}", methods=_GEN_METHODS)
+async def gen_pick(kind: str, path: str, request: Request) -> Response:
+    return await _gen_forward(kind, None, path, request)
+
+
+@app.api_route("/gen/{kind}/on/{server}/{path:path}", methods=_GEN_METHODS)
+async def gen_on(kind: str, server: str, path: str, request: Request) -> Response:
+    return await _gen_forward(kind, server, path, request)
+
+
 def _discovered() -> dict:
     from . import discovery
     return discovery.snapshot()

@@ -46,6 +46,15 @@ it also records which Salad machines are up, every few minutes, into
 `~/.local/state/arke/fleet-samples.csv`; `scripts/fleet_report.py` turns the two
 files into cost per image.
 
+## Generation servers that queue their own work (`/gen`)
+
+Video clips, and any later model whose jobs are slow and queued, are served through
+`/gen/{kind}/pick/...` and `/gen/{kind}/on/{server}/...`: Arke keeps a table of which
+servers answer, picks one, and forwards requests unread and unchanged. A new model is
+a `gen.kinds` block in `arke.yml`. The contract and an example are at the top of
+`src/arke/gen.py`; the caller's view is `iris/docs/2026_11_20_GEN_ROUTES.md`.
+Tests: `.venv/bin/python -m unittest tests.test_gen`.
+
 Config: packaged defaults + deep-merged override at `$ARKE_CONFIG` → `./arke.yml` →
 `~/.config/arke/arke.yml`.
 
