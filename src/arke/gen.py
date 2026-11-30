@@ -17,8 +17,13 @@ different server of the same API slots in with no change on the caller's side.
 A caller starts a job with `pick` (the first upload, or the submit), reads
 X-Arke-Server, and sends everything else about that job with `on/<that server>`.
 
+A kind with `forward: false` is a listing only: `GET /gen/{kind}` reports its servers,
+and `pick` and `on` answer 404. Still pictures are such a kind. Their renders go
+through `/forge-neo`, where the render pool holds one job per server; a second path to
+the same servers would get around that.
+
 Statuses Arke itself originates (each body carries "origin": "arke"):
-    404  unknown kind or server
+    404  unknown kind or server, or a kind that is a listing only
     503  reason "backend_down": no server of the kind answers (pick), or the named
          server did not answer (on). The body lists the kind's servers.
 Everything else is the upstream's own status and body.
@@ -83,6 +88,11 @@ def spec() -> dict:
 def kinds() -> dict[str, dict]:
     k = spec().get("kinds")
     return k if isinstance(k, dict) else {}
+
+
+def forwards(kind: str) -> bool:
+    """False for a kind that is a listing only (`forward: false`)."""
+    return (kinds().get(kind) or {}).get("forward", True) is not False
 
 
 def _auth_header(server: dict) -> dict[str, str]:
@@ -207,6 +217,7 @@ def snapshot(kind: str | None = None) -> dict:
     for kname, k in kinds().items():
         rows = table.get(kname, {})
         out[kname] = {"api": k.get("api"),
+                      "forward": k.get("forward", True) is not False,
                       "available": any(r["up"] for r in rows.values()),
                       "servers": {n: _public(r) for n, r in rows.items()}}
     if kind is not None:

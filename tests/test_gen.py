@@ -71,7 +71,10 @@ class GenTest(unittest.TestCase):
                 "idle": {"url": f"http://127.0.0.1:{cls.idle.server_address[1]}/",
                          "auth_file": cls.auth.name, "info": {"paid": True}},
                 "dead": {"url": f"http://127.0.0.1:{cls.dead_port}"},
-            }}}}}
+            }},
+            "pic": {"api": "forge-neo", "probe_path": "/queue", "forward": False,
+                    "servers": {"busy": {"url": f"http://127.0.0.1:{cls.busy.server_address[1]}"}}},
+        }}}
         gen.refresh()
         cls.addClassCleanup(os.unlink, cls.auth.name)
 
@@ -93,6 +96,15 @@ class GenTest(unittest.TestCase):
         self.assertEqual(s["busy"]["info"], {"max_seconds": 15})
         self.assertNotIn("_auth", s["idle"])
         self.assertNotIn("secret", json.dumps(k))
+
+    def test_listing_only_kind(self):
+        k = gen.snapshot("pic")
+        self.assertTrue(k["available"])
+        self.assertFalse(k["forward"])
+        self.assertTrue(k["servers"]["busy"]["up"])
+        self.assertFalse(gen.forwards("pic"))
+        self.assertTrue(gen.forwards("vid"))
+        self.assertTrue(gen.snapshot("vid")["forward"])
 
     def test_pick_takes_the_shortest_queue(self):
         self.assertEqual(gen.pick("vid"), "idle")

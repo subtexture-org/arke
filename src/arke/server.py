@@ -101,6 +101,10 @@ async def _gen_forward(kind: str, name: str | None, path: str, request: Request)
     from . import gen
     if kind not in gen.kinds():
         return _gen_refusal(404, f"unknown kind {kind!r}", kinds=sorted(gen.kinds()))
+    if not gen.forwards(kind):
+        return _gen_refusal(404, f"kind {kind!r} is a listing only: Arke forwards none of "
+                                 f"its requests under /gen", kind=kind,
+                            send_to=gen.kinds()[kind].get("send_to"))
     if name is None:
         name = gen.pick(kind)
         if name is None:
