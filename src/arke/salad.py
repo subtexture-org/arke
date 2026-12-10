@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import urllib.request
 
-from .credentials import read_secret
+from .credentials import read_secret, resolve
 
 API = "https://api.salad.com/api/public"
 # The API refuses urllib's default User-Agent.
@@ -21,7 +21,7 @@ def read_key(path) -> str:
     """The API key in the file at `path`. Raises when there is none."""
     key = read_secret(path)
     if not key:
-        raise RuntimeError(f"no Salad API key at {path}")
+        raise RuntimeError(f"no Salad API key at {resolve(path) if path else path}")
     return key
 
 
