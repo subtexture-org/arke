@@ -1,24 +1,22 @@
 # Arke
 
-**Iris's twin, the second bow.** In the myths Arke is Iris's twin sister — the second,
-fainter rainbow that stands just outside the bright one. Here she is the **outer
-perimeter for the rendering servers**: a standalone passthrough on **:1216** that fronts
-the forge-neo sdapi surface and switches between render servers at exactly one point.
-
-Iris sees; Arke paints.
+In the myths Arke is the second, fainter rainbow that stands just outside the bright
+one. Here it is a gateway in front of render servers: a standalone passthrough on
+**:1216** that fronts the forge-neo sdapi surface and switches between render servers
+at one point.
 
 ## What it does
 
 - **Passthrough**: `/forge-neo/{anything}` relays verbatim to the active render server —
   method, query string, body, status code, response body, all untouched. Other than the
   `forge-neo/` prefix, the sdapi is matched exactly.
-- **Switching**: named render servers (`clxbox` / `crunch` / `chora`) in config;
-  `POST /servers/active {"name": "crunch"}` repoints everything; the choice is kept in
+- **Switching**: named render servers in config;
+  `POST /servers/active {"name": "<server>"}` repoints everything; the choice is kept in
   `~/.local/state/subtexture/arke/active.json`.
-- **Perimeter**: only Iris calls Arke (bound to 127.0.0.1); Arke is the only thing that
-  talks to the forges. Internal subtexture callers go through Iris.
+- **Perimeter**: bound to 127.0.0.1 by default; callers reach the render servers
+  through Arke.
 
-## What it does since v0.2
+## The pool and discovery
 
 - **The render pool**: GPU POSTs (txt2img / img2img) dispatch across `render_pool.enabled`
   plus every node `arke.discovery` finds on the tailnet, one job per backend at a time
@@ -32,7 +30,7 @@ Iris sees; Arke paints.
 ## What it deliberately is not
 
 No queueing, no recipe engine, no payload inspection beyond the image count of a GPU
-POST. The `/options` family-defaults fill stays in Iris, its sole caller.
+POST.
 
 ## Run
 
@@ -57,8 +55,8 @@ Video clips, and any later model whose jobs are slow and queued, are served thro
 `/gen/{kind}/pick/...` and `/gen/{kind}/on/{server}/...`: Arke keeps a table of which
 servers answer, picks one, and forwards requests unread and unchanged. A new model is
 a `gen.kinds` table in the config file. The contract and an example are at the top of
-`src/arke/gen.py`; the caller's view is `iris/docs/2026_11_20_GEN_ROUTES.md`.
-Tests: `.venv/bin/python -m unittest tests.test_gen`.
+`src/arke/gen.py`.
+Tests: `uv run pytest`.
 
 Config: packaged defaults with the user's file laid over them. The first of these
 that exists is read: `$ARKE_CONFIG`, `./arke.yml`,

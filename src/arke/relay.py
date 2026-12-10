@@ -1,28 +1,20 @@
-"""arke.relay — THE ONE socket in Arke.
+"""arke.relay: the render servers, the pool, and the call that reaches them.
 
-Every byte Arke sends to a render server goes through relay() below — the single
-urllib call in the codebase (the same one-chokepoint law as Iris's neoforge_proxy:
-if you need to reach a forge and this doesn't fit, EXTEND this module — do not open
-a socket elsewhere).
+Every /forge-neo request goes upstream through relay() below.
 
-TRUE PROXY: relay the upstream status code + body VERBATIM whenever the forge
-answers (200 / 4xx / 5xx alike — never remapped, never interpreted). Arke
-originates a status ONLY when there is no upstream response at all
-(unreachable / refused / crashed) → UpstreamUnavailable → the route layer's 503.
+PROXY RULE: whenever the server answers, its status code and body are relayed
+unchanged (200, 4xx and 5xx alike). Arke originates a status only when there is no
+upstream response at all (unreachable, refused, hung up): UpstreamUnavailable, which
+the route layer turns into a 503.
 
-SWITCHING lives here too: active_url() is the ONE resolution point for "which
-render server." POST /servers/active changes it (kept in the state directory); nothing else in the
-system ever names a forge host.
+SWITCHING: active_url() is the one place that decides which server is active.
+POST /servers/active changes it; the choice is kept in the state directory.
 
-THE POOL (v0.2, 2026-08-26): with a second render box live, backend selection —
-and therefore the ONE-GPU-JOB-PER-BOX guard — moved HERE from Iris (Iris keeps an
-admission semaphore sized to the pool; the per-box serialization lives where the
-box is chosen, which is this module). `render_pool.enabled` in arke.yml names the
-backends GPU POSTs may dispatch across; absent/empty → [active] (v0.1 behavior,
-single box, unchanged). Each backend has its own one-job lock: a GPU POST takes
-the first FREE backend in pool order; all busy → the route layer's 503 (which
-Iris relays into the bounce-no-burn requeue contract). Reads and every other
-passthrough still go to `active` only — dispatch applies to GPU work alone.
+THE POOL: `render_pool.enabled` names the servers GPU POSTs may dispatch across;
+absent or empty, the pool is the active server alone. Each server has its own
+one-job lock, so a server never runs two GPU jobs from Arke at once. A GPU POST
+takes a free server in dispatch order; when all are busy the route layer answers
+503. Reads and every other passthrough go to the active server only.
 """
 from __future__ import annotations
 
@@ -52,8 +44,8 @@ class UpstreamUnavailable(Exception):
 
 def servers() -> dict[str, str]:
     """Every render server Arke can address: the static `render_servers` from
-    arke.yml plus whatever arke.discovery has found READY on the tailnet. A static
-    name wins a clash — the file is the operator's word, the tailnet is the fleet's."""
+    the config plus whatever arke.discovery has found ready on the tailnet. A static
+    name wins a clash."""
     from . import discovery  # local: discovery imports config only, never relay
     return {**discovery.servers(), **(config.get("render_servers", default={}) or {})}
 
@@ -152,12 +144,12 @@ def server_headers(name: str) -> dict[str, str]:
     return discovery.headers()
 
 
-# ── the render pool: per-backend one-job locks (the guard that moved from Iris) ──
+# ── the render pool: one job per server ──────────────────────────────────────────
 #
-# One lock per named backend, created on first touch. A GPU POST holds its backend's
-# lock for the whole relay — so a box NEVER sees two concurrent GPU jobs through the
-# perimeter (the clxbox-OOM invariant, now per-box instead of global). The locks are
-# in-process state: Arke is the single door, so single-process is single-authority.
+# One lock per named server, created on first use. A GPU POST holds its server's
+# lock for the whole relay, so a server never sees two concurrent GPU jobs from
+# Arke (two at once can exhaust its memory). The locks are in-process state: they
+# hold only while a single Arke process is the way in.
 _backend_locks: dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
 
@@ -170,14 +162,14 @@ def _lock_for(name: str) -> threading.Lock:
 def pool_names() -> list[str]:
     """The backends GPU POSTs dispatch across, in dispatch-preference order.
     `render_pool.enabled` in config, filtered to known servers; absent/empty →
-    [active] — exactly v0.1's single-box behavior."""
+    [active]."""
     from . import discovery
     pool = config.get("render_pool", "enabled", default=None) or []
     known = servers()
     names = [n for n in pool if n in known]
     if discovery.pool_enabled():
-        # Discovered nodes join AFTER the static pool: the operator's boxes keep
-        # first refusal, the fleet takes the overflow. Each is one honest name.
+        # Discovered nodes join after the static pool, so configured servers are
+        # tried first.
         names += [n for n in discovery.servers() if n not in names]
     return names or ([active_name()] if active_name() else [])
 
@@ -198,8 +190,8 @@ def pool_ceiling() -> dict:
 def server_max_batch(name: str):
     """Per-server capacity limit: `render_server_limits.<name>.max_batch` — the most
     images ONE request may ask of this backend. None = unlimited. Exists for
-    gateway-fronted backends whose ingress hard-caps request duration (Salad's
-    gateway maxes at 100s; a 65s/image node can never answer a batch in time)."""
+    servers behind a gateway that cuts off long requests, where a slow node
+    could never answer a large batch in time."""
     v = config.get("render_server_limits", name, "max_batch", default=None)
     if v is not None:
         return int(v)
@@ -214,9 +206,9 @@ _order_warned = False
 def _dispatch_order() -> list[str]:
     """The pool in the order a job should TRY it, per `render_pool.order`. Default
     `best_fit`: tightest fit first — backends sorted by their max_batch cap ascending,
-    uncapped last, pool order preserved within a cap. So a batch-1 job lands on a
-    3090 while the 5090s stay free for the batch-6 behind it, and a big card takes
-    small work only when nothing smaller is free (2026-09-03). `pool` is plain pool
+    uncapped last, pool order preserved within a cap. So a small job lands on a
+    small card while the large ones stay free for large jobs, and a large card
+    takes small work only when nothing smaller is free. `pool` is plain pool
     order; `fastest` is described below. An unknown value is warned about once and
     treated as `best_fit`."""
     names = pool_names()
@@ -237,14 +229,11 @@ def _dispatch_order() -> list[str]:
     if mode == "pool":
         return names
     if mode == "fastest":
-        # FASTEST FIRST (2026-09-04). Once every flight is the same size — Horae
-        # sends batch 4 — best-fit never reaches the cap-6 cards: a
-        # cap-4 card is almost always free when a job lands, so the fastest, most
-        # expensive cards only ever answer health polls. `render_pool.speed_rank`
-        # is the operator's word on who is fastest (lower first), matched by
-        # backend name or by tailnet tag; unranked backends go last, and within a
-        # rank the tighter cap wins so a big card still yields to an equal-speed
-        # small one. Best-fit stays available as `order: best_fit`.
+        # Fastest first. When every job is the same size, best-fit always finds a
+        # small card free and never reaches the large, fast ones.
+        # `render_pool.speed_rank` says which servers are fastest (lower first),
+        # matched by server name or by tailnet tag. Unranked servers go last, and
+        # within a rank the smaller limit wins.
         from . import discovery
         rank = config.get("render_pool", "speed_rank", default={}) or {}
 
@@ -259,10 +248,10 @@ def _dispatch_order() -> list[str]:
 
 
 def pool_by_cap() -> dict:
-    """Free/busy counts per max_batch class — the reading Horae would need if it
-    ever sizes flights to what is free: {"1": {"free": 3, "busy": 1}, "3": {...},
+    """Free/busy counts per max_batch class, for a caller that sizes its jobs to
+    what is free: {"1": {"free": 3, "busy": 1}, "3": {...},
     "unlimited": {...}}. A reading, not a promise: a slot can be taken between
-    this answer and the next request, and the 503 bounce still covers that."""
+    this answer and the next request, and the busy 503 still covers that."""
     out: dict[str, dict] = {}
     for n in pool_names():
         cap = server_max_batch(n)
@@ -273,12 +262,9 @@ def pool_by_cap() -> dict:
     return out
 
 
-# Dispatch decisions are serialized. The check "does this door have a machine
-# spare?" and the lock acquisition that consumes that machine MUST be one
-# indivisible step — otherwise two threads both read "1 free" and both claim it,
-# which is precisely the two-jobs-on-one-node bug this guard exists to prevent.
-# Cheap to hold: every acquire below is non-blocking, so this is a few microseconds
-# of bookkeeping, never the render itself.
+# Dispatch decisions are serialized: checking that a server is free and taking its
+# lock must be one step, or two threads could both claim the same free server.
+# Every acquire below is non-blocking, so this guard is held only briefly.
 _dispatch_guard = threading.Lock()
 
 
@@ -290,7 +276,7 @@ def acquire_render_backend(*, only: str | None = None,
     caller knows it; a backend with a max_batch limit is SKIPPED when the job exceeds
     it — or when the count is unknown (never hand an unsized job to a capped box).
     Returns the claimed name, or None if everything's busy/ineligible — the route
-    layer turns None into the 503 the bounce contract expects. MUST be paired with
+    layer turns None into the busy 503. MUST be paired with
     release_render_backend() in a finally."""
     with _dispatch_guard:
         for n in ([only] if only else _dispatch_order()):
@@ -335,15 +321,10 @@ def acquire_reshaped(images: int) -> tuple[str, int, int] | None:
     response with every image and its own receipt — Arke changes only how the
     work is staged, never what is rendered, and merges nothing.
 
-    WHY (2026-09-03): Horae claims lowest-id first and requeues a 503 with
-    no attempt burned. Six batch-6 rows at the head of the queue with no 5090
-    online would have every worker cycling claim→503→requeue on the same six rows
-    forever — a head-of-line block that stops the whole soul. Rendering them
-    slowly on a smaller card is strictly better than rendering nothing.
-    Reached whenever no card that fits the job in one pass is FREE (2026-09-03;
-    before that only when none existed). Biggest free cap wins, so a 4-image job
-    with clxbox busy lands as 2×2 on an idle 5090-class node rather than idling
-    five nodes to wait for the one card with cap 4. Slow beats still."""
+    A caller that retries a busy 503 without limit would otherwise retry a job no
+    free server can take in one pass forever, blocking the jobs queued behind it.
+    Rendering it in several passes on a smaller card is better than not rendering
+    it. The largest free limit wins, so the job needs the fewest passes."""
     with _dispatch_guard:
         candidates = [(server_max_batch(n) or 0, i, n) for i, n in enumerate(pool_names())
                       if n in servers() and server_max_batch(n) is not None]
@@ -412,22 +393,20 @@ def relay(upstream_path: str, *, method: str = "GET", body: bytes | None = None,
     (status, body_bytes, content_type) verbatim. `server` names a specific backend
     (the dispatch path — the caller holds that backend's lock); None → active.
 
-    `timeout` is the socket timeout for THIS call. GETs (info reads) pass a small
-    one; POSTs pass None — a render POST blocks in the forge's global queue_lock
-    until the job completes (waiting in the FIFO is queued, not stuck), and the
-    whole point of the perimeter is that nobody times a render out.
+    `timeout` is the socket timeout for this call. GETs pass a small one; POSTs
+    pass None, because a render POST blocks on the server until the job completes
+    and a queued render must not be timed out.
 
-    THE ONE LOG SITE: every upstream request logs one `arke-req` line with method,
-    path, outcome, elapsed, and the resolved upstream URL — one grep shows all
-    forge traffic through the perimeter.
+    Every upstream request logs one `arke-req` line with method, path, outcome,
+    elapsed time and the upstream URL.
     """
     name = server or active_name()
     base = server_url(name)
     url = base + "/" + upstream_path.strip("/") + (f"?{query}" if query else "")
 
-    # Images and pixels per request ride on the log line so cost per image per
-    # machine class can be computed from this log alone (joined with the Salad
-    # instance samples in ~/.config/arke/fleet-samples.csv).
+    # Images and pixels per request go on the log line, so cost per image per
+    # machine class can be computed from this log and the fleet samples file
+    # (fleet-samples.csv in Arke's state directory).
     shape = ""
     if method == "POST" and body and upstream_path.strip("/").endswith(("txt2img", "img2img")):
         j = job_shape(body)
@@ -460,7 +439,7 @@ def relay(upstream_path: str, *, method: str = "GET", body: bytes | None = None,
             _done(resp.status, None)
             return resp.status, payload, resp.headers.get("Content-Type", "application/json")
     except urllib.error.HTTPError as e:
-        # The forge answered with an error status → relay its EXACT code + body.
+        # The server answered with an error status: relay its exact code and body.
         ctype = e.headers.get("Content-Type", "application/json") if e.headers else "application/json"
         _done(e.code, None)
         return e.code, e.read(), ctype

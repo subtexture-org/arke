@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Runs ON a throwaway RunPod pod (image runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404,
-# the same base salad-forge is built on — RUNBOOK rule 1). Builds the LAYERED v2.2
-# image (Dockerfile.layered: v2.1 + nginx/tailscale/allowlist/entrypoint) with bare
-# kaniko and pushes it. buildah/podman are dead on RunPod (no namespaces, no mknod —
-# re-proven 2026-09-03: unshare(CLONE_NEWUSER) EPERM). Base layers are pushed by
-# reference, so the push is only the new layer.
+# Runs on a throwaway RunPod pod whose image is the base the node image is built on
+# (RUNBOOK rule 1). Builds a Dockerfile with bare kaniko and pushes the result.
+# buildah and podman do not work on RunPod (no namespaces, no mknod). Base layers
+# are pushed by reference, so the push is only the new layers.
 #
-#   DOCKERHUB_USER=<u> DOCKERHUB_TOKEN=<t> IMAGE_TAG=<u>/salad-forge:v2.2-<sha> \
+#   DOCKERHUB_USER=<account> DOCKERHUB_TOKEN=<token> IMAGE_TAG=<account>/<image>:<tag> \
+#   BASE_IMAGE=docker.io/<account>/<image>:<base tag> \
 #     ./build-pod-kaniko.sh          # from /workspace/ctx holding the Dockerfile + files
+#
+# BASE_IMAGE is required by every Dockerfile here except the base `Dockerfile`.
 set -euo pipefail
 : "${DOCKERHUB_USER:?}"; : "${DOCKERHUB_TOKEN:?}"; : "${IMAGE_TAG:?}"
 CTX="${CTX:-/workspace/ctx}"; DF="${DF:-Dockerfile.layered}"
+if [ "$DF" != "Dockerfile" ]; then : "${BASE_IMAGE:?the image this Dockerfile builds on}"; fi
 KANIKO_VERSION="${KANIKO_VERSION:-v1.23.2}"
 CRANE_VERSION="${CRANE_VERSION:-v0.20.3}"
 
@@ -29,6 +31,7 @@ echo "kaniko: building ${IMAGE_TAG} from ${CTX}/${DF}"
 DOCKER_CONFIG=/kaniko/.docker /kaniko/executor \
   --dockerfile="${CTX}/${DF}" --context="dir://${CTX}" \
   --destination="docker.io/${IMAGE_TAG}" \
+  ${BASE_IMAGE:+--build-arg "BASE_IMAGE=${BASE_IMAGE}"} \
   --snapshot-mode=redo --compressed-caching=false \
   --ignore-path=/workspace --ignore-path=/kaniko --ignore-path=/root/.ssh --ignore-path=/tmp \
   --verbosity=info

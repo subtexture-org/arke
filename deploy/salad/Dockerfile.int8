@@ -1,9 +1,10 @@
-# salad-forge v2.4-int8 — v2.3 (sage, cuda-malloc) plus an INT8 comfy_quant checkpoint
-# (PornMaster-Krea2 V2 Turbo int8 "convrot", Civitai model-version 3119653) set as the
-# default model. For the 3090 class only: Ampere has INT8 tensor cores and no FP8 ones,
-# so the FP8 checkpoint is upcast there. The FP8 checkpoint stays in the image; a render
-# can still pick it with override_settings. 13.5 GB layer: pulls take longer.
-FROM docker.io/goodlux/salad-forge:v2.3-f27709a4
+# salad-forge with an INT8 checkpoint set as the default model, on a layered image
+# (BASE_IMAGE, required). For the 3090 class only: it has INT8 tensor cores and no FP8
+# ones, so an FP8 checkpoint is upcast there. The FP8 checkpoint stays in the image; a
+# render can still pick it with override_settings. The layer is large: pulls take longer.
+ARG BASE_IMAGE
+# No default: the build fails unless --build-arg BASE_IMAGE=... is given.
+FROM ${BASE_IMAGE}
 COPY models/checkpoint/pornmasterKrea2_v2TurboInt8.safetensors /app/forge-neo/models/Stable-diffusion/
 COPY config-int8.json /app/forge-neo/config.json
 EXPOSE 8000

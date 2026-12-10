@@ -1,3 +1,3 @@
-"""Arke — Iris's twin, the second bow. Outer perimeter for the rendering servers."""
+"""Arke: a gateway in front of image and video render servers."""
 
-__version__ = "0.1.0"
+__version__ = "0.3.0"

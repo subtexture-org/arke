@@ -1,8 +1,9 @@
-# salad-forge v2.6-int8cr — v2.5 (sage, cuda-malloc, /forge.log) plus the KREA 2 Turbo
-# NSFW v10 INT8 ConvRot checkpoint (Civitai model-version 3246530, _quantization_metadata
-# format: int8_tensorwise + convrot) pinned as the default model. For the 3090 class,
-# which has INT8 tensor cores and no FP8 ones. The FP8 checkpoint stays in the image.
-FROM docker.io/goodlux/salad-forge:v2.5-f27709a4
+# salad-forge with an INT8 ConvRot checkpoint set as the default model, on a layered
+# image (BASE_IMAGE, required). For the 3090 class, which has INT8 tensor cores and no
+# FP8 ones. The FP8 checkpoint stays in the image.
+ARG BASE_IMAGE
+# No default: the build fails unless --build-arg BASE_IMAGE=... is given.
+FROM ${BASE_IMAGE}
 COPY models/checkpoint/krea2TurboNSFWV10Model_int8V1.safetensors /app/forge-neo/models/Stable-diffusion/
 COPY config-int8cr.json /app/forge-neo/config.json
 EXPOSE 8000

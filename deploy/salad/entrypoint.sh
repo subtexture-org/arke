@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# salad-forge v2.2 entrypoint — VRAM guard, tailnet join, allowlisting proxy, forge.
+# salad-forge entrypoint: VRAM guard, tailnet join, allowlisting proxy, Forge.
 #
-# What changed from v2.1 (2026-09-02, the lock-down):
-#   - forge binds 127.0.0.1 and demands --api-auth; nothing reaches it but nginx
-#   - nginx on :8000 passes seven sdapi paths and 404s the rest (nginx.conf.template)
+#   - Forge binds 127.0.0.1 and requires --api-auth; nothing reaches it but nginx
+#   - nginx on :8000 passes seven sdapi paths and answers 404 for the rest
+#     (nginx.conf.template)
 #   - the node joins the tailnet (userspace tailscaled, no /dev/net/tun) so Arke
-#     addresses it directly over WireGuard and the Salad gateway can stay OFF
+#     reaches it directly, with no public gateway
 # Required env (set on the Salad container group):
-#   FORGE_API_AUTH  user:pass — the sdapi credential Arke sends (render_discovery.api_auth)
+#   FORGE_API_AUTH  user:pass — the sdapi credential Arke sends (render_discovery.tailscale.api_auth_file)
 #   TS_AUTHKEY      a tag-scoped, ephemeral, reusable tailnet auth key (see RUNBOOK)
 # Optional:
 #   TS_TAG          tag to advertise (default tag:forge; must be in the auth key's tags)
 #   MIN_VRAM_MIB    refuse nodes below this (default 20000)
 set -u
-echo "=== salad-forge v2.2 boot $(date -u +%FT%TZ) ==="
+echo "=== salad-forge boot $(date -u +%FT%TZ) ==="
 
 nvidia-smi || { echo "FATAL: no GPU visible"; exit 1; }
 MIN_VRAM_MIB="${MIN_VRAM_MIB:-20000}"

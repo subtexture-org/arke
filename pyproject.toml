@@ -4,16 +4,17 @@ build-backend = "hatchling.build"
 
 [project]
 name = "arke"
-version = "0.1.0"
-description = "Arke — Iris's twin, the second bow. The outer perimeter for the rendering servers: a standalone passthrough (:1216) that fronts the forge-neo sdapi surface verbatim under the forge-neo/ prefix and switches between render servers (clxbox / crunch / chora) at one point. Only Iris talks to Arke; Arke is the only thing that talks to the forges."
+version = "0.3.0"
+description = "Arke: a gateway in front of image and video render servers. One address for callers, one job per GPU at a time, answers relayed unchanged."
 readme = "README.md"
 requires-python = ">=3.13"
-license = { text = "MIT" }
-authors = [{ name = "m3rcurial (lUX squad)" }, { name = "Rob Kunkle" }]
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "The Subtexture authors" }]
 keywords = ["proxy", "sdapi", "forge-neo", "render", "gateway"]
 
-# Deliberately tiny. Arke is pure HTTP relay — no ML deps, no image deps, no clients
-# beyond stdlib urllib (house rule carried from Iris: ONE socket chokepoint, stdlib).
+# Small on purpose: an HTTP relay with no ML or image dependencies. Upstream calls
+# use the standard library's urllib.
 dependencies = [
     "fastapi>=0.136,<0.138",
     "uvicorn>=0.34",

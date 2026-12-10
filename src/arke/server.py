@@ -1,34 +1,32 @@
-"""arke.server — the second bow.
+"""arke.server: the HTTP surface.
 
-Arke is the OUTER PERIMETER for the rendering servers: a standalone passthrough on
-:1216 that fronts the forge-neo sdapi surface VERBATIM under the `forge-neo/` prefix
-and lets the stack switch between render servers (clxbox / crunch / chora) at exactly
-one point. Iris is Arke's only caller (bind is 127.0.0.1); Arke is the only thing
-that talks to the forges. Internal subtexture callers go through Iris; Iris goes
-through Arke; Arke goes through the wire.
+Arke is a gateway in front of image and video render servers. Callers talk to one
+address; Arke picks the server, allows each GPU one job at a time, and relays the
+answer unchanged.
 
-THE SURFACE (deliberately small, v0.1):
-    /forge-neo/{path}       — the passthrough. `/forge-neo/sdapi/v1/txt2img` hits the
-                              active forge's `/sdapi/v1/txt2img`. Other than the prefix,
-                              the sdapi is matched EXACTLY: method, query string, body,
-                              status code, and response body all relay verbatim. Any
-                              future rendering tool fronts here the same way.
-    GET  /servers           — the named render servers + which one is active.
-    POST /servers/active    — switch the active server ({"name": "crunch"}), persisted.
-    GET  /health            — Arke's own liveness (does NOT probe the forge — read
-                              /forge-neo/internal/ping for that, deliberately).
+ROUTES
+    /forge-neo/{path}             passthrough to a Forge-compatible server:
+                                  `/forge-neo/sdapi/v1/txt2img` reaches the server's
+                                  `/sdapi/v1/txt2img`. Method, query string, body,
+                                  status and response body are relayed as they are.
+    GET  /gen                     the generation kinds and which servers answer
+    GET  /gen/{kind}              one kind's servers
+    ANY  /gen/{kind}/pick/{path}  forward to the least busy server of a kind
+    ANY  /gen/{kind}/on/{server}/{path}   forward to one named server
+    GET  /servers                 the render servers and which one is active
+    POST /servers/active          switch the active server ({"name": "<server>"})
+    GET  /arke/health, /health    Arke's own state, from memory (no upstream call)
+    GET  /arke/whoami             who Arke takes the caller to be
 
-THE POOL (v0.2, 2026-08-26): the ONE-GPU-JOB-PER-BOX guard moved here from Iris,
-because it belongs where backend selection happens. GPU POSTs (txt2img/img2img)
-dispatch to the first FREE backend in `render_pool.enabled`, each backend under its
-own one-job lock; all busy → Arke's own 503 (Iris relays it into the bounce-no-burn
-requeue). Upscale (extra-single-image) is a GPU job too but stays PINNED to the
-active box (upscaler model availability). No pool configured → [active], exactly
-the v0.1 single-box behavior.
+DISPATCH. txt2img and img2img POSTs go to a free server in `render_pool`, each
+server under its own one-job lock. When every server is busy Arke answers its own
+503 with reason "busy". Upscale (extra-single-image) is a GPU job too, but stays on
+the active server. Everything else goes to the active server with no lock. With no
+pool configured the pool is the active server alone.
 
-WHAT ARKE STILL IS NOT: no queueing, no recipe engine, no payload inspection — the
-dispatch decision reads only the PATH, never the body. The /options family-defaults
-fill stays in Iris (the sole caller).
+WHAT ARKE DOES NOT DO: no queue and no recipes. The body of a render request is
+read only to count its images when a server in the pool has a `max_batch` limit,
+and changed only to restage a job as several passes (batch_size and n_iter).
 
 Starting and stopping: see arke.cli (`arke daemon run|start|stop|restart|status`).
 """
@@ -290,15 +288,12 @@ async def set_active(request: Request) -> Response:
                     media_type="application/json")
 
 
-# GPU-bound sdapi paths — the ONLY paths the dispatch logic looks at. Dispatch is
-# decided by PATH, with ONE amendment to the original payload-blind rule (2026-08-29):
-# when the pool contains a server with a `render_server_limits.<name>.max_batch` cap
-# (a gateway-fronted backend whose ingress hard-caps request duration — Salad's
-# gateway maxes at 100s), the job's image count (batch_size × n_iter) is read from
-# the body so capped servers are skipped for jobs that cannot fit. The body is never
-# modified, and uncapped pools never have their payloads read at all.
-# txt2img/img2img may land on ANY eligible free pool backend; extra-single-image
-# (upscale) is pinned to the active box, whose upscaler models are known-present.
+# The GPU paths, the only ones dispatch looks at. txt2img and img2img may land on any
+# free pool server; extra-single-image (upscale) stays on the active server, whose
+# upscaler models are known to be present. When a pool server has a
+# `render_server_limits.<name>.max_batch` limit (for a server behind a gateway that
+# cuts long requests off), the job's image count is read from the body so a server
+# that cannot take the job is skipped. Without such a limit no body is read.
 _GPU_DISPATCH_PATHS = {"sdapi/v1/txt2img", "sdapi/v1/img2img"}
 _GPU_PINNED_PATHS = {"sdapi/v1/extra-single-image"}
 
@@ -311,8 +306,8 @@ def _job_images(body: bytes) -> int | None:
 
 
 def _reshape_body(body: bytes, batch_size: int, n_iter: int) -> bytes:
-    """Restage a render as batch_size × n_iter. ONLY those two keys change; every
-    other byte of the caller's payload is passed through as it arrived."""
+    """Restage a render as batch_size × n_iter. Only those two values change. The
+    body is parsed and written out again, so spacing and escapes may differ."""
     obj = json.loads(body)
     obj["batch_size"] = batch_size
     obj["n_iter"] = n_iter
@@ -322,21 +317,19 @@ def _reshape_body(body: bytes, batch_size: int, n_iter: int) -> bytes:
 @app.api_route("/forge-neo/{path:path}",
                methods=["GET", "POST", "PUT", "DELETE"])
 async def forge_neo(path: str, request: Request) -> Response:
-    """THE passthrough. Everything after `/forge-neo/` is the upstream path, relayed
-    verbatim — method, query string, body, and the response's status + body untouched.
-    GPU POSTs dispatch across the render pool (first free backend, per-box one-job
-    lock); everything else goes to the active server. The relay runs in the threadpool
-    so a render POST blocking in the forge's queue_lock never freezes Arke's event
-    loop (Arke is pure HTTP — threads are safe here; no MLX within a mile of this repo).
+    """The passthrough. Everything after `/forge-neo/` is the upstream path; method,
+    query string, body, and the response's status and body are relayed unchanged.
+    GPU POSTs dispatch across the render pool; everything else goes to the active
+    server. The relay runs in the thread pool so a long render never blocks the
+    event loop.
 
-    Timeout policy: GETs (info reads) get a short socket timeout; POST/PUT/DELETE get
-    NONE — a render waiting its turn in the forge's FIFO is queued, not stuck."""
+    GETs get a short socket timeout. POST, PUT and DELETE get none: a render
+    waiting its turn on the server is queued, not stuck."""
     body = await request.body()
     timeout = config.get("timeouts", "read_s", default=15) if request.method == "GET" else None
 
-    # Claim a backend for GPU work. All busy → Arke's own 503 (the SECOND of only two
-    # statuses Arke originates) — Iris turns any upstream 5xx into the bounce-no-burn
-    # requeue, so "every box busy" costs the ticket nothing.
+    # Claim a server for GPU work. When all are busy Arke answers its own 503, which
+    # a caller can retry without counting it as a failed job.
     p = path.strip("/")
     pooled = request.method == "POST" and p in _GPU_DISPATCH_PATHS
     why = relay.unconfigured(needs_active=not pooled)
@@ -352,17 +345,12 @@ async def forge_neo(path: str, request: Request) -> Response:
         images = _job_images(body) if pool_has_caps else None
         backend = relay.acquire_render_backend(images=images)
         if backend is None and images is not None:
-            # No card that takes this many images in ONE pass is free. Two cases:
-            #   * none EXISTS (fits_anywhere false) — the shape is the problem;
-            #   * one exists but is busy while smaller-capped cards sit idle.
-            # Both get the same answer when reshaping is on (default): stage it on
-            # the biggest FREE capped card as several passes (see acquire_reshaped).
-            # The second case was a hole until 2026-09-03 — @nomia's count: 72% of
-            # the last 2000 renders are batch 4, so with clxbox (cap 4) busy and five
-            # cap-3 Salad nodes idle, Arke answered "busy" and the fleet sat still.
-            # A 4-image job as 2×2 on an idle card beats a perfect 4×1 on none.
-            # Reshaping off → "oversize" only when nothing could EVER take it, so a
-            # caller can tell shape from load and does not retry it as "busy".
+            # No server that takes this many images in one pass is free: either
+            # none exists, or one exists but is busy while smaller ones sit idle.
+            # With reshaping on (the default) both cases are staged as several
+            # passes on the largest free limited server (see acquire_reshaped).
+            # With it off, the answer is "oversize" only when no server could ever
+            # take the job, so a caller can tell the job's shape from fleet load.
             if config.get("render_pool", "reshape", default=True):
                 found = relay.acquire_reshaped(images)
                 if found is not None:
@@ -380,27 +368,17 @@ async def forge_neo(path: str, request: Request) -> Response:
         backend = None
     if request.method == "POST" and p in (_GPU_DISPATCH_PATHS | _GPU_PINNED_PATHS) \
             and backend is None:
-        # reason=BUSY, never "down" (@nomia, 2026-08-29): every box in the pool is
-        # healthy and working. A saturated fleet reporting "down" several times a
-        # minute is how the word stops meaning anything — and the day something IS
-        # down it would look identical to a busy Tuesday. Iris relays this value
-        # verbatim into its own 503 so callers can assert on it.
-        #
-        # `fleet` carries the CEILING (2026-08-30). Iris's admission refusal has
-        # always said how big it is; Arke's said only "not now", so a caller that
-        # kept hitting the fleet ceiling rather than the admission ceiling learned
-        # nothing from being refused — ~90 uninformative bounces an hour. Same field
-        # names as Iris's admission block on purpose: one pair to read, whichever
-        # ceiling you hit.
-        # `scope` (@nomia, 2026-09-03): is this refusal about THIS ROW ("request" —
-        # retrying the same job will not help; split it or park it) or about the
-        # FLEET ("fleet" — try again shortly, nothing is wrong with the job)? Horae
-        # reads scope before its word list, so a new reason word can never be
-        # mis-sorted as long as it carries its scope. oversize is the only
-        # request-scoped word today.
+        # The reason is "busy", never "down": every server in the pool is healthy
+        # and working, and a caller must be able to tell that from an outage.
+        # `fleet` carries the pool's size and how much of it is in use, so one
+        # refusal tells a caller the ceiling it hit.
+        # `scope` says what the refusal is about: "request" means retrying the
+        # same job will not help (split it or set it aside); "fleet" means try
+        # again shortly, nothing is wrong with the job. "oversize" is the only
+        # request-scoped reason.
         if oversize:
-            # The job cannot be staged as-is on ANY pool backend and reshaping is off:
-            # a distinct word, so Horae can split the flight instead of retrying.
+            # The job fits no pool server as it is and reshaping is off: a distinct
+            # reason, so a caller can split the job instead of retrying it.
             return Response(json.dumps({"error": "job exceeds every backend's max_batch",
                                         "origin": "arke", "reason": "oversize", "scope": "request",
                                         "capacity_by_class": relay.pool_by_cap()}),
@@ -422,8 +400,8 @@ async def forge_neo(path: str, request: Request) -> Response:
             server=backend,
         )
     except relay.UpstreamUnavailable as e:
-        # No upstream response at all — the other status Arke originates. This one
-        # genuinely IS down: the chosen box did not answer.
+        # No upstream response at all. This one is "down": the chosen server did
+        # not answer.
         return Response(json.dumps({"error": str(e), "origin": "arke",
                                     "reason": "backend_down", "scope": "fleet"}),
                         status_code=503, media_type="application/json")

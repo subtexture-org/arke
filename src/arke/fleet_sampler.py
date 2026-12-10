@@ -5,15 +5,14 @@ what is running now and nothing about the past. Rows are appended to
 <state dir>/fleet-samples.csv (ts,group,machine_id,state,ready,pulling), which
 scripts/fleet_report.py turns into cost per image.
 
-A background thread inside Arke: `arke start` starts it and `arke stop` ends it with
-the process (goodlux, 2026-11-19; until then it was a loose script somebody had to
-remember to start, and it had not run since 2026-09-23). Off unless arke.yml has
+A background thread inside Arke, started and stopped with the process. Off unless
+the config has (shown as YAML; TOML carries the same keys):
 
     fleet_sampler:
       enabled: true
       org: <salad organization>
       project: <salad project>
-      api_key_file: ~/.config/arke/salad-api-key
+      api_key_file: salad-api-key
       interval_seconds: 300
 
 Nothing restarts it. A round that fails writes an `error:<Type>` row, so a broken
