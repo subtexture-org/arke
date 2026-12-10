@@ -40,10 +40,11 @@ import os
 import sys
 import time
 
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.concurrency import run_in_threadpool
 
 from . import __version__, config, relay, telemetry
+from . import subtexture_auth as auth
 
 
 @contextlib.asynccontextmanager
@@ -60,7 +61,54 @@ async def _lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="arke", docs_url=None, redoc_url=None, lifespan=_lifespan)
+# ── who may call what ─────────────────────────────────────────────────────────────
+# The rules are Subtexture's and live in subtexture_auth; this block only sorts
+# Arke's routes into its three classes.
+#   open   GET /arke/health, /health, /arke/whoami, /openapi.json
+#   admin  /servers/active: the machine owner (owner.json) when enforced; when
+#          permissive no token is needed, but a token that is sent must be the owner's
+#   use    everything else. Enforced: a valid token; a service's token needs the
+#          scope arke:use in its grant. Permissive: no token needed, a bad one is 401.
+SCOPE = "arke:use"
+_OPEN = {"/arke/health", "/health", "/arke/whoami", "/openapi.json"}
+gate = auth.Gate()
+
+
+def route_class(method: str, path: str) -> str:
+    if method == "GET" and path in _OPEN:
+        return "open"
+    if path == "/servers/active":
+        return "admin"
+    return "use"
+
+
+def _authorize(request: Request) -> None:
+    kind = route_class(request.method, request.url.path)
+    if kind != "open":
+        gate.check(kind, request.headers.get("authorization"), SCOPE)
+
+
+app = FastAPI(title="arke", docs_url=None, redoc_url=None, lifespan=_lifespan,
+              dependencies=[Depends(_authorize)])
+
+
+@app.exception_handler(auth.Denial)
+def _denied(_request: Request, denial: auth.Denial) -> Response:
+    body = {"error": denial.reason, "origin": "arke",
+            "reason": "unauthorized" if denial.status == 401 else "forbidden"}
+    if denial.required_scope:
+        body["scope_required"] = denial.required_scope
+    headers = {"WWW-Authenticate": denial.www_authenticate} if denial.www_authenticate else {}
+    return Response(json.dumps(body), status_code=denial.status, headers=headers,
+                    media_type="application/json")
+
+
+@app.get("/arke/whoami")
+def whoami(request: Request) -> dict:
+    """Who Arke takes the caller to be. No Authorization header: caller and actor
+    are null. A token that is not accepted: 401, in either mode."""
+    caller = gate.identify(request.headers.get("authorization"))
+    return auth.whoami_body(caller, service="arke", authMode=gate.mode())
 
 
 def _gen_refusal(status: int, error: str, **extra) -> Response:
@@ -132,9 +180,9 @@ def _discovered() -> dict:
 
 
 def auth_mode() -> str:
-    """Arke has no token check yet: every caller is allowed, which is what the
-    stack calls permissive."""
-    return "permissive"
+    """The machine's auth mode, re-read from config at most every two seconds. A
+    setting that cannot be read counts as enforced."""
+    return gate.mode()
 
 
 def _render_servers() -> tuple[list[dict], dict]:
@@ -180,7 +228,8 @@ def health() -> dict:
     gen_kinds, gen_cached = _gen_summary()
     source = config.source()
     render_configured = bool(render_rows) or _discovery_configured()
-    return {
+    mode = auth_mode()
+    return ({"authModeError": gate.mode_error} if gate.mode_error else {}) | {
         "ok": True,
         "service": "arke",
         "version": __version__,
@@ -188,7 +237,7 @@ def health() -> dict:
         "pid": os.getpid(),
         "startedAt": telemetry.iso(telemetry.started_at),
         "uptimeSeconds": round(time.time() - telemetry.started_at, 1),
-        "authMode": auth_mode(),
+        "authMode": mode,
         "configFile": str(source) if source else None,
         "configuredCapabilities": (["forge"] if render_configured else []) + sorted(gen.kinds()),
         "active": relay.active_name(),

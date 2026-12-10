@@ -21,9 +21,14 @@
 # Default: "tailscale" on PATH.
 #tailscale_bin = "/usr/local/bin/tailscale"
 
+# Who may call Arke is not set here. It is the stack-wide `auth_mode` in
+# ~/.config/subtexture/config.toml: "permissive" (the default; no token needed) or
+# "enforced" (a Subtexture token on every route but health and whoami; a service's
+# token needs the scope arke:use; POST /servers/active needs the machine owner).
+
 #[server]
-# Arke has no login of its own in permissive mode: keep it on the loopback address
-# unless the stack's auth_mode is "enforced".
+# In permissive mode anyone who can reach the port can use it: keep Arke on the
+# loopback address unless auth_mode is "enforced".
 #bind = "127.0.0.1"
 # Unset, the port is `[ports] arke` in ~/.config/subtexture/config.toml, else 1216.
 #port = 1216

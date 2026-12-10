@@ -69,6 +69,7 @@ every key. Arke never writes its config file.
 ```
 GET  /arke/health        Arke's state from memory: version, config file, servers and their last
                           outcome, gen kinds, two-hour counts (GET /health is the same body)
+GET  /arke/whoami        who Arke takes the caller to be, from the bearer token
 GET  /servers             named servers + active + pool + busy + discovered
 POST /servers/active      switch, kept in the state directory
 *    /forge-neo/{path}    the passthrough

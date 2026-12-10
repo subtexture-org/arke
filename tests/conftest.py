@@ -22,6 +22,9 @@ def _isolated_dirs(tmp_path_factory, monkeypatch):
         config.load(force=True)
     relay._active, relay._active_loaded = None, False
     telemetry.reset()
+    # A fresh gate, so no test sees another's cached auth mode or key list.
+    from arke import server, subtexture_auth
+    monkeypatch.setattr(server, "gate", subtexture_auth.Gate())
     # No background probing of render servers from a test; tests call poll_once().
     monkeypatch.setattr(telemetry, "start", lambda: None)
     yield
