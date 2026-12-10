@@ -162,13 +162,14 @@ async def set_active(request: Request) -> Response:
         return Response(json.dumps({"error": 'expected {"name": "<server>"}'}),
                         status_code=422, media_type="application/json")
     try:
-        relay.switch(name)
+        persisted = relay.switch(name)
     except KeyError:
         return Response(
             json.dumps({"error": f"unknown server {name!r}",
                         "servers": sorted(relay.servers())}),
             status_code=404, media_type="application/json")
-    return Response(json.dumps({"active": name, "url": relay.servers()[name]}),
+    return Response(json.dumps({"active": name, "url": relay.servers()[name],
+                                "persisted": persisted}),
                     media_type="application/json")
 
 
@@ -220,6 +221,12 @@ async def forge_neo(path: str, request: Request) -> Response:
     # statuses Arke originates) — Iris turns any upstream 5xx into the bounce-no-burn
     # requeue, so "every box busy" costs the ticket nothing.
     p = path.strip("/")
+    pooled = request.method == "POST" and p in _GPU_DISPATCH_PATHS
+    why = relay.unconfigured(needs_active=not pooled)
+    if why:
+        return Response(json.dumps({"error": why, "origin": "arke", "reason": "unconfigured",
+                                    "scope": "fleet", "config": str(config.config_file())}),
+                        status_code=503, media_type="application/json")
     backend: str | None = None
     oversize = False
     if request.method == "POST" and p in _GPU_DISPATCH_PATHS:
@@ -355,9 +362,14 @@ def _serve() -> None:
     except OSError as e:
         print(f"arke: WARNING, cannot open log {path} ({e}); console only", file=sys.stderr)
     bind = config.get("server", "bind", default="127.0.0.1")
-    port = int(config.get("server", "port", default=1216))
-    print(f"arke: fronting {relay.active_name()!r} ({relay.servers().get(relay.active_name())}) "
-          f"on {bind}:{port}", file=sys.stderr)
+    port = config.port()
+    print(f"arke: config {config.source() or 'packaged defaults only'}", file=sys.stderr)
+    if relay.active_name():
+        print(f"arke: fronting {relay.active_name()!r} "
+              f"({relay.servers().get(relay.active_name())}) on {bind}:{port}", file=sys.stderr)
+    else:
+        print(f"arke: no active render server; listening on {bind}:{port}. "
+              f"Configure one in {config.config_file()}", file=sys.stderr)
     uvicorn.run(app, host=bind, port=port, log_level="warning")
 
 
@@ -369,7 +381,7 @@ def _stop() -> bool:
     import signal
     import subprocess
     import time
-    port = int(config.get("server", "port", default=1216))
+    port = config.port()
     out = subprocess.run(["lsof", f"-tiTCP:{port}", "-sTCP:LISTEN"],
                          capture_output=True, text=True).stdout.split()
     if not out:

@@ -1,0 +1,25 @@
+# Packaged defaults. Every key the user's config file names is laid over these, so a
+# user file states only what it changes. Nothing here names a machine: with no user
+# config Arke starts, answers /health, and refuses renders with reason "unconfigured".
+# config.example.toml at the repository root documents every key.
+
+active = ""
+
+[server]
+bind = "127.0.0.1"
+# No port here on purpose: an unset server.port falls back to `[ports] arke` in the
+# stack-wide config.toml, and then to 1216.
+
+[render_servers]
+
+[timeouts]
+read_s = 15
+
+[fleet_sampler]
+enabled = false
+
+[gen]
+probe_seconds = 15
+forward_timeout_s = 300
+
+[gen.kinds]

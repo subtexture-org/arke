@@ -23,7 +23,7 @@ LOG = str(log_path())
 _spec = config.get("fleet_sampler", default=None) or {}
 _missing = [k for k in ("org", "project", "api_key_file") if not _spec.get(k)]
 if _missing:
-    sys.exit(f"fleet_report: fleet_sampler is missing {_missing} in {config.override_path()}")
+    sys.exit(f"fleet_report: fleet_sampler is missing {_missing} in {config.config_file()}")
 ORG, PROJECT = str(_spec["org"]), str(_spec["project"])
 KEY = salad.read_key(_spec["api_key_file"])
 SAMPLE_H = 5 / 60.0

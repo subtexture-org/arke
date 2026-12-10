@@ -30,25 +30,26 @@ Everything else is the upstream's own status and body.
 
 Adding a model is a config block, not code:
 
-    gen:
-      probe_seconds: 15
-      forward_timeout_s: 300           # optional: the longest one forwarded call may take.
+    [gen]
+    probe_seconds = 15
+    forward_timeout_s = 300            # optional: the longest one forwarded call may take.
                                        # Raise it for a far server that receives uploads slowly.
-      kinds:
-        ltx:
-          api: comfyui                 # told to callers; Arke does not act on it
-          probe_path: /queue           # GET; any 200 means the server is up
-          queue_fields:                # optional: where the probe's JSON holds the
-            running: queue_running     # queue (a list or a number); used to pick
-            pending: queue_pending     # the least busy server
-          servers:
-            clxbox:
-              url: http://100.76.220.61:8188
-              info: {max_seconds: 15}  # relayed to callers as written
-            salad:
-              tailscale: {hostname_prefix: "ltx-", port: 8000}   # or tag: "tag:ltx"
-              auth_file: ~/.config/arke/comfy-api-auth           # user:password
-              info: {max_seconds: 12, paid: true}
+
+    [gen.kinds.ltx]
+    api = "comfyui"                    # told to callers; Arke does not act on it
+    probe_path = "/queue"              # GET; any 200 means the server is up
+    queue_fields = { running = "queue_running", pending = "queue_pending" }
+                                       # optional: where the probe's JSON holds the queue
+                                       # (a list or a number); used to pick the least busy
+
+    [gen.kinds.ltx.servers.gpu-box]
+    url = "http://192.0.2.10:8188"
+    info = { max_seconds = 15 }        # relayed to callers as written
+
+    [gen.kinds.ltx.servers.rented]
+    tailscale = { hostname_prefix = "ltx-", port = 8000 }   # or tag = "tag:ltx"
+    auth_file = "comfy-api-auth"       # a file holding user:password
+    info = { max_seconds = 12, paid = true }
 
 A `tailscale` server stands for every ONLINE tailnet machine whose hostname starts
 with the prefix (or carries the tag); each appears in the table under its own

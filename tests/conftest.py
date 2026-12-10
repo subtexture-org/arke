@@ -1,18 +1,26 @@
-"""Every test runs against temporary config and state directories, never the real
-ones in the home directory."""
+"""Every test runs against temporary config and state directories and a temporary
+working directory, never the real ones."""
 import pytest
 
 
 @pytest.fixture(autouse=True)
 def _isolated_dirs(tmp_path_factory, monkeypatch):
-    from arke import config
+    from arke import config, relay
     root = tmp_path_factory.mktemp("arke")
-    monkeypatch.setenv("ARKE_CONFIG", str(root / "absent-config.yml"))
+    (root / "cwd").mkdir()
+    monkeypatch.chdir(root / "cwd")
+    monkeypatch.setenv("HOME", str(root / "home"))
+    monkeypatch.delenv("ARKE_CONFIG", raising=False)
+    monkeypatch.delenv("SUBTEXTURE_AUTH_MODE", raising=False)
+    monkeypatch.delenv("SUBTEXTURE_IDENTITY_DIR", raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", str(root / "state"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(root / "config"))
-    monkeypatch.setenv("HOME", str(root / "home"))
-    held = config._cache
-    if held is None:
+    monkeypatch.setenv("SUBTEXTURE_CONFIG_DIR", str(root / "config" / "subtexture"))
+    monkeypatch.setenv("SUBTEXTURE_STATE_DIR", str(root / "state" / "subtexture"))
+    held = config._cache, config._source
+    if config._cache is None:
         config.load(force=True)
+    relay._active, relay._active_loaded = None, False
     yield
-    config._cache = held
+    config._cache, config._source = held
+    relay._active, relay._active_loaded = None, False

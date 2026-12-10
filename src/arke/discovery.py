@@ -244,8 +244,7 @@ def start() -> None:
         if _thread is not None and _thread.is_alive():
             return
         if not spec():
-            print("arke-discovery: no render_discovery configured — static "
-                  "render_servers only", file=sys.stderr)
+            return                      # off unless the user's config turns it on
         _thread = threading.Thread(target=_loop, name="arke-discovery", daemon=True)
         _thread.start()
 
