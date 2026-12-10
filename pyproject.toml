@@ -20,6 +20,10 @@ dependencies = [
     "pyyaml==6.0.3",
 ]
 
+[dependency-groups]
+# httpx is what fastapi.testclient needs; the service itself does not use it.
+dev = ["pytest>=8", "httpx>=0.27"]
+
 [project.scripts]
 arke = "arke.server:main"
 

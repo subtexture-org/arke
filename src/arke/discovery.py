@@ -4,8 +4,8 @@ WHY (2026-09-02): every Salad node sat behind ONE public gateway hostname,
 guarded by one org-wide API key — the same key that runs the billing. Anyone
 holding it had the whole forge web UI, a writable /options, and /internal/sysinfo.
 And because the gateway is a single door, Arke had to invent N names for it and
-ask Salad's control plane how many machines were really behind them (see
-arke.capacity) — the least-connections balancer could still stack two jobs on one
+ask Salad's control plane how many machines were really behind them — the
+least-connections balancer could still stack two jobs on one
 box, and every request lived under the gateway's 125s wall.
 
 THE SHAPE NOW: each node joins the tailnet on boot (tailscaled in userspace mode,
@@ -31,7 +31,7 @@ A node is admitted only when it is BOTH online on the tailnet AND answering its
 own /healthz (which the node's nginx only passes once forge itself answers) — so a
 box that is still loading its model is discovered but not yet dispatched to.
 
-DEGRADED IS NOT BROKEN, same law as capacity.py: `tailscale` missing, daemon
+DEGRADED IS NOT BROKEN: `tailscale` missing, daemon
 down, malformed JSON → keep the last good peer set and record the error; the
 static render_servers in arke.yml are untouched by any of this. Renders never
 wait on discovery — the dispatch path reads a cached dict.

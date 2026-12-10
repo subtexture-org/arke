@@ -123,30 +123,10 @@ def pool_busy() -> dict[str, bool]:
 
 
 def pool_ceiling() -> dict:
-    """How many GPU jobs the pool can ACTUALLY hold right now, and how many it is
-    holding — the numbers a refusal should carry so one bounce teaches a caller our
-    real size instead of just "not now".
-
-    Deliberately the same field names Iris puts in an `admission` refusal
-    (max_in_flight / current_in_flight), so a caller reads ONE pair of names whether
-    the ceiling it hit was Iris's admission limit or the fleet's real machine count.
-
-    max_in_flight is per DOOR, not per name: a door with a live probe contributes
-    the smaller of its name count and its ready-machine count, so a Salad group with
-    two names and one surviving replica correctly reports 1. A door with no probe
-    (or a stale one) contributes its name count — unchanged from before probes
-    existed."""
-    seen: set[str] = set()
-    ceiling = 0
-    for n in pool_names():
-        url = servers().get(n, "").rstrip("/") or n
-        if url in seen:
-            continue
-        seen.add(url)
-        members = door_members(n)
-        ready = door_capacity(n)
-        ceiling += len(members) if ready is None else min(len(members), ready)
-    return {"max_in_flight": ceiling,
+    """How many GPU jobs the pool can hold (one per backend) and how many it is
+    holding: the numbers a busy refusal carries, so one bounce tells a caller the
+    pool's size."""
+    return {"max_in_flight": len(pool_names()),
             "current_in_flight": sum(1 for v in pool_busy().values() if v)}
 
 
@@ -162,36 +142,18 @@ def server_max_batch(name: str):
     return discovery.max_batch_for(name) if discovery.is_discovered(name) else None
 
 
-def door_members(name: str) -> list[str]:
-    """Every pool backend sharing this one's upstream url — its SHARED DOOR.
-
-    Usually just [name]: one name, one box, and the name is an honest claim about
-    capacity. It is a longer list only for a gateway-fronted provider, where several
-    names deliberately point at one address (salad-1..salad-5 in arke.yml) because
-    that is the only way to keep several jobs in the air behind a single url."""
-    url = servers().get(name, "").rstrip("/")
-    if not url:
-        return [name]
-    return [n for n in pool_names() if servers().get(n, "").rstrip("/") == url]
-
-
-def door_capacity(name: str) -> int | None:
-    """Machines actually ready behind this backend's shared door, or None when we
-    have no probe / no fresh reading. None means UNKNOWN and the caller must fall
-    back to the name count — it never means zero."""
-    from . import capacity  # local import: capacity imports relay, not the reverse
-
-    url = servers().get(name, "").rstrip("/")
-    return capacity.capacity_for_url(url) if url else None
+_ORDERS = ("best_fit", "fastest", "pool")
+_order_warned = False
 
 
 def _dispatch_order() -> list[str]:
-    """The pool in the order a job should TRY it. Default `render_pool.best_fit`
-    (on): tightest fit first — backends sorted by their max_batch cap ascending,
+    """The pool in the order a job should TRY it, per `render_pool.order`. Default
+    `best_fit`: tightest fit first — backends sorted by their max_batch cap ascending,
     uncapped last, pool order preserved within a cap. So a batch-1 job lands on a
     3090 while the 5090s stay free for the batch-6 behind it, and a big card takes
-    small work only when nothing smaller is free (2026-09-03). Off → plain pool
-    order, exactly as before."""
+    small work only when nothing smaller is free (2026-09-03). `pool` is plain pool
+    order; `fastest` is described below. An unknown value is warned about once and
+    treated as `best_fit`."""
     names = pool_names()
     inf = float("inf")
 
@@ -199,9 +161,14 @@ def _dispatch_order() -> list[str]:
         c = server_max_batch(n)
         return c if c is not None else inf
 
-    mode = config.get("render_pool", "order", default=None)
-    if mode is None:                       # the older boolean, kept honest
-        mode = "best_fit" if config.get("render_pool", "best_fit", default=True) else "pool"
+    mode = config.get("render_pool", "order", default="best_fit")
+    if mode not in _ORDERS:
+        global _order_warned
+        if not _order_warned:
+            _order_warned = True
+            print(f"arke: WARNING, unknown render_pool.order {mode!r}; using 'best_fit' "
+                  f"(known: {', '.join(_ORDERS)})", file=sys.stderr)
+        mode = "best_fit"
     if mode == "pool":
         return names
     if mode == "fastest":
@@ -259,17 +226,7 @@ def acquire_render_backend(*, only: str | None = None,
     it — or when the count is unknown (never hand an unsized job to a capped box).
     Returns the claimed name, or None if everything's busy/ineligible — the route
     layer turns None into the 503 the bounce contract expects. MUST be paired with
-    release_render_backend() in a finally.
-
-    LIVE-CAPACITY GUARD (2026-08-30). A free lock used to be sufficient proof that a
-    box was available. It is not, once several names share one url: when a Salad
-    replica dies its names stay free, so this function would hand out two concurrent
-    jobs, the gateway would put both on the one surviving node, and both would die on
-    the ~125s wall at roughly double their normal time. That is what 24 of 29
-    same-second paired gateway kills were on the night of 2026-08-30. So a name is
-    now skipped when its shared door already has as many jobs in flight as the
-    provider says it has ready machines. UNKNOWN capacity changes nothing — see
-    arke.capacity for why unknown must never collapse into zero."""
+    release_render_backend() in a finally."""
     with _dispatch_guard:
         for n in ([only] if only else _dispatch_order()):
             if n not in servers():
@@ -277,11 +234,6 @@ def acquire_render_backend(*, only: str | None = None,
             limit = server_max_batch(n)
             if limit is not None and (images is None or images > limit):
                 continue
-            ready = door_capacity(n)
-            if ready is not None:
-                in_flight = sum(1 for m in door_members(n) if _lock_for(m).locked())
-                if in_flight >= ready:
-                    continue          # door is at its real machine count, not its name count
             if _lock_for(n).acquire(blocking=False):
                 return n
     return None
@@ -331,15 +283,6 @@ def acquire_reshaped(images: int) -> tuple[str, int, int] | None:
         candidates = [(server_max_batch(n) or 0, i, n) for i, n in enumerate(pool_names())
                       if n in servers() and server_max_batch(n) is not None]
         for cap, _, n in sorted(candidates, key=lambda c: (-c[0], c[1])):
-            # SAME capacity gate as acquire_render_backend (2026-09-03, found live):
-            # without it this path handed out all five s3-* names while Salad had
-            # three machines — the gateway stacked two jobs on one box and both
-            # died at its 125 s wall. Seven 524s in six minutes. A name is not a card.
-            ready = door_capacity(n)
-            if ready is not None:
-                in_flight = sum(1 for m in door_members(n) if _lock_for(m).locked())
-                if in_flight >= ready:
-                    continue
             if _lock_for(n).acquire(blocking=False):
                 bs, it = shape_for(images, cap)
                 return n, bs, it
