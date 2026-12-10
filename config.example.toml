@@ -51,7 +51,19 @@
 #gpu-box = 1
 #"tag:render-small" = 2
 
-# Extra request headers sent to one named server and to no other.
+# Credentials are never written in this file. Each is a file holding the secret;
+# a bare name is looked up in ~/.config/subtexture/secrets/ (keep that folder 0700
+# and the files 0600), an absolute or ~ path is used as written.
+
+# A file holding user:password, sent to one named server as HTTP Basic.
+#[render_server_auth_files]
+#second-box = "second-box-auth"
+
+# Any other header whose value is a secret: header name -> the file holding it.
+#[render_server_header_files.second-box]
+#X-Api-Key = "second-box-api-key"
+
+# Extra request headers that are not secret, sent to one named server and no other.
 #[render_server_headers.second-box]
 #X-Example-Header = "value"
 
@@ -76,16 +88,20 @@
 #[render_discovery.tailscale]
 #tag = "tag:render"
 #port = 8000
-# user:password, sent to discovered machines as HTTP Basic.
-#api_auth = "user:password"
+# A file holding user:password, sent to discovered machines as HTTP Basic.
+#api_auth_file = "render-node-auth"
 # false: discovered machines are addressable by name but not part of the pool.
 #pool = true
 #max_batch = 3
 #refresh_seconds = 15
 
-# Extra headers sent to every discovered machine.
+# Extra headers sent to every discovered machine that are not secret.
 #[render_discovery.tailscale.headers]
 #X-Example-Header = "value"
+
+# Secret headers for every discovered machine: header name -> the file holding it.
+#[render_discovery.tailscale.header_files]
+#X-Api-Key = "render-node-api-key"
 
 # The first entry matching one of a machine's tags wins over max_batch.
 #[render_discovery.tailscale.max_batch_by_tag]

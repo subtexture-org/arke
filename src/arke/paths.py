@@ -65,3 +65,8 @@ def log_file() -> Path:
 
 def rotated_log_file() -> Path:
     return log_file().with_name(log_file().name + ".1")
+
+
+def secrets_dir() -> Path:
+    """The folder relative secret file names are looked up in."""
+    return subtexture_config_dir() / "secrets"

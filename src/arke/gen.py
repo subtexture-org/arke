@@ -68,7 +68,7 @@ import urllib.error
 import urllib.request
 
 from . import config, tailnet, telemetry
-from .credentials import basic_auth, read_secret
+from .credentials import basic_auth, read_secret, resolve
 
 _PROBE_TIMEOUT_S = 6.0
 _FORWARD_TIMEOUT_S = 300.0     # default; gen.forward_timeout_s overrides it. The slowest call is
@@ -105,7 +105,7 @@ def _auth(server: dict) -> tuple[dict[str, str], str | None]:
         return {}, None
     cred = read_secret(path)
     if cred is None:
-        return {}, f"no credential at {path}"
+        return {}, f"no credential at {resolve(path)}"
     return basic_auth(cred), None
 
 

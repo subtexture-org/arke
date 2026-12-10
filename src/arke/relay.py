@@ -129,12 +129,24 @@ def active_url() -> str:
 
 
 def server_headers(name: str) -> dict[str, str]:
-    """Extra request headers for a NAMED server (`render_server_headers.<name>` in
-    config) — how a gateway-fronted backend gets its auth (e.g. Salad-Api-Key).
-    Empty for servers that need none; never sent to any other server. A DISCOVERED
-    node carries the discovery credential instead (forge --api-auth, as Basic)."""
-    from . import discovery
-    own = dict(config.get("render_server_headers", name, default={}) or {})
+    """Extra request headers for a NAMED server, never sent to any other:
+      render_server_headers.<name>        literal header values
+      render_server_header_files.<name>   header name -> secret file holding its value
+      render_server_auth_files.<name>     secret file holding user:password (HTTP Basic)
+    A DISCOVERED node with none of these carries the discovery credential instead."""
+    from . import credentials, discovery
+    own = credentials.headers(
+        f"render_server_headers.{name}",
+        config.get("render_server_headers", name, default={}),
+        config.get("render_server_header_files", name, default={}),
+        files_key=f"render_server_header_files.{name}")
+    auth_file = config.get("render_server_auth_files", name, default=None)
+    if auth_file:
+        cred = credentials.read_secret(auth_file)
+        if cred is None:
+            credentials._warn_once(f"no credential at {credentials.resolve(auth_file)} "
+                                   f"(named by render_server_auth_files.{name})")
+        own.update(credentials.basic_auth(cred))
     if own or not discovery.is_discovered(name):
         return own
     return discovery.headers()

@@ -44,6 +44,7 @@ import time as _time
 import urllib.request
 
 from . import config, salad, tailnet, telemetry
+from . import credentials
 from .credentials import basic_auth
 
 _DEFAULT_REFRESH_S = 15.0
@@ -185,12 +186,24 @@ def is_discovered(name: str) -> bool:
 
 
 def headers() -> dict[str, str]:
-    """What every request to a discovered node carries: the forge API credential
-    (`api_auth: user:pass` → Authorization: Basic) plus any literal `headers:`.
-    Built here so the secret lives ONCE in arke.yml, in plain user:pass form."""
+    """What every request to a discovered node carries, from render_discovery.tailscale:
+      api_auth_file   secret file holding user:password, sent as HTTP Basic
+      header_files    header name -> secret file holding its value
+      headers         literal header values
+    The older inline `api_auth` still works and draws a warning."""
     s = spec() or {}
-    out: dict[str, str] = dict(s.get("headers") or {})
-    out.update(basic_auth(s.get("api_auth")))
+    key = "render_discovery.tailscale"
+    out = credentials.headers(f"{key}.headers", s.get("headers"), s.get("header_files"),
+                              files_key=f"{key}.header_files")
+    cred = None
+    if s.get("api_auth_file"):
+        cred = credentials.read_secret(s["api_auth_file"])
+        if cred is None:
+            credentials._warn_once(f"no credential at {credentials.resolve(s['api_auth_file'])} "
+                                   f"(named by {key}.api_auth_file)")
+    if cred is None:
+        cred = credentials.inline(f"{key}.api_auth", s.get("api_auth"))
+    out.update(basic_auth(cred))
     return out
 
 
