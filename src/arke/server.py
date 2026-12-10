@@ -36,23 +36,27 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import sys
+import time
 
 from fastapi import FastAPI, Request, Response
 from fastapi.concurrency import run_in_threadpool
 
-from . import config, relay
+from . import __version__, config, relay, telemetry
 
 
 @contextlib.asynccontextmanager
 async def _lifespan(_app: FastAPI):
     """Start the background threads (all daemon threads; each idles when its config
     block is absent): tailnet discovery, the fleet sampler, the generation-server
-    probe. None of them is on the render path."""
+    probe, the render-server health poller. None of them is on the render path."""
     from . import discovery, fleet_sampler, gen
+    telemetry.started_at = time.time()
     discovery.start()
     fleet_sampler.start()
     gen.start()
+    telemetry.start()
     yield
 
 
@@ -127,20 +131,84 @@ def _discovered() -> dict:
     return discovery.snapshot()
 
 
+def auth_mode() -> str:
+    """Arke has no token check yet: every caller is allowed, which is what the
+    stack calls permissive."""
+    return "permissive"
+
+
+def _render_servers() -> tuple[list[dict], dict]:
+    """(per-server last outcome, the upstreamLastAnswer entries) for every render
+    server Arke knows: the static ones and every discovered machine."""
+    from . import discovery
+    known = dict(config.get("render_servers", default={}) or {})
+    for name, peer in discovery.snapshot()["peers"].items():
+        known.setdefault(name, peer["url"])
+    rows, cached = [], {}
+    for name, url in known.items():
+        key = f"forge/{name}"
+        rows.append({"name": name, "url": url} | telemetry.outcome(key))
+        cached[key] = telemetry.cached_status(key)
+    return rows, cached
+
+
+def _gen_summary() -> tuple[dict, dict]:
+    """(per-kind summary, the upstreamLastAnswer entries) from the gen probe table."""
+    from . import gen
+    kinds, cached = {}, {}
+    for kind, k in gen.snapshot()["kinds"].items():
+        kinds[kind] = {"available": k["available"], "forward": k["forward"],
+                       "servers": len(k["servers"]),
+                       "up": sum(1 for s in k["servers"].values() if s["up"])}
+        for name in k["servers"]:
+            cached[f"{kind}/{name}"] = telemetry.cached_status(f"{kind}/{name}")
+    return kinds, cached
+
+
+@app.get("/arke/health")
 @app.get("/health")
 def health() -> dict:
-    """Arke's own liveness + current pointing. Local state only — never touches the
-    forge (a health check that probes upstream turns monitoring into traffic)."""
+    """Arke's own state, from memory only: no request is made to any other machine
+    to answer this (a health check that probes upstream turns monitoring into
+    traffic). What it says about upstream servers was learned by the background
+    threads and by the calls Arke forwarded; see arke.telemetry.
+
+    `ok` says this process is serving. Whether any render server answers is
+    `anyReachable`."""
+    from . import gen
+    render_rows, render_cached = _render_servers()
+    gen_kinds, gen_cached = _gen_summary()
+    source = config.source()
+    render_configured = bool(render_rows) or _discovery_configured()
     return {
         "ok": True,
         "service": "arke",
+        "version": __version__,
+        "port": config.port(),
+        "pid": os.getpid(),
+        "startedAt": telemetry.iso(telemetry.started_at),
+        "uptimeSeconds": round(time.time() - telemetry.started_at, 1),
+        "authMode": auth_mode(),
+        "configFile": str(source) if source else None,
+        "configuredCapabilities": (["forge"] if render_configured else []) + sorted(gen.kinds()),
         "active": relay.active_name(),
         "active_url": relay.servers().get(relay.active_name()),
         "servers": sorted(relay.servers()),
         "pool": relay.pool_names(),
         "busy": relay.pool_busy(),
         "discovered": _discovered(),
+        "renderServers": render_rows,
+        "anyReachable": any(r["reachable"] for r in render_rows),
+        "gen": gen_kinds,
+        "upstreamLastAnswer": render_cached | gen_cached,
+        "lastUpstreamAnswerAt": telemetry.last_good_answer(),
+        "last2h": telemetry.last2h.snapshot(),
     }
+
+
+def _discovery_configured() -> bool:
+    from . import discovery
+    return discovery.spec() is not None
 
 
 @app.get("/servers")

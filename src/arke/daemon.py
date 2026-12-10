@@ -338,18 +338,40 @@ def _gone(pid: int) -> bool:
 
 def summary(health: dict) -> str:
     """A few human lines from a health body."""
-    lines = [f"arke {health.get('version', '?')} running"
-             + (f", pid {health['pid']}" if health.get("pid") else "")
-             + f" at {base_url()}"]
-    if health.get("config") is not None or "config" in health:
-        lines.append(f"  config   {health.get('config') or 'packaged defaults only'}")
+    up = health.get("uptimeSeconds")
+    lines = [f"arke {health.get('version', '?')} running, pid {health.get('pid', '?')}, "
+             f"up {_span(up) if up is not None else '?'}, at {base_url()}"]
+    lines.append(f"  auth     {health.get('authMode', '?')}")
+    lines.append(f"  config   {health.get('configFile') or 'packaged defaults only'}")
     active = health.get("active")
     lines.append(f"  active   {active or 'none configured'}"
                  + (f" ({health['active_url']})" if health.get("active_url") else ""))
-    servers = health.get("servers") or []
-    lines.append(f"  servers  {', '.join(servers) if servers else 'none'}")
+    rows = health.get("renderServers") or []
+    if rows:
+        words = {True: "answering", False: "NOT answering", None: "not yet asked"}
+        for r in rows:
+            detail = r.get("lastError") if r.get("reachable") is False else None
+            lines.append(f"  server   {r['name']}  {words[r.get('reachable')]}  {r.get('url')}"
+                         + (f"  ({detail})" if detail else ""))
+    else:
+        lines.append("  server   none configured")
+    for kind, k in (health.get("gen") or {}).items():
+        lines.append(f"  gen      {kind}  {k.get('up')}/{k.get('servers')} servers up"
+                     + ("" if k.get("forward", True) else "  (listing only)"))
+    two = health.get("last2h") or {}
+    lines.append(f"  last 2h  {two.get('processed', 0)} forwarded, {two.get('failed', 0)} failed"
+                 + (f", mean {two['meanMs']} ms" if two.get("meanMs") is not None else ""))
     lines.append(f"  log      {paths.log_file()}")
     return "\n".join(lines)
+
+
+def _span(seconds: float) -> str:
+    s = int(seconds)
+    if s < 120:
+        return f"{s}s"
+    if s < 7200:
+        return f"{s // 60}m"
+    return f"{s // 3600}h{(s % 3600) // 60:02d}m"
 
 
 def status(as_json: bool = False) -> int:

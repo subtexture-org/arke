@@ -64,6 +64,12 @@
 # turn on the server for as long as that takes.
 #read_s = 15
 
+# For /arke/health: every probe_seconds Arke sends each server in [render_servers]
+# one GET of probe_path and remembers whether it answered. 0 turns the probe off.
+#[health]
+#probe_seconds = 10
+#probe_path = "/internal/ping"
+
 # Render servers that join a tailnet carrying a tag. Arke asks the local tailscale
 # daemon who is online with the tag and admits each machine, under its own hostname,
 # once its /healthz answers 200. Off unless this table is present.

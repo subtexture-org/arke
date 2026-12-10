@@ -37,7 +37,7 @@ import time as _time
 import urllib.error
 import urllib.request
 
-from . import config, paths
+from . import config, paths, telemetry
 
 _TRANSIENT = (urllib.error.URLError, TimeoutError,
               _http_client.RemoteDisconnected, _http_client.IncompleteRead,
@@ -428,6 +428,16 @@ def relay(upstream_path: str, *, method: str = "GET", body: bytes | None = None,
         print(f"arke-req {ts} {method} {upstream_path.strip('/')} [{name}] {outcome} "
               f"{elapsed:.2f}s{shape} {url}", file=sys.stderr)
 
+    def _done(status: int | None, error: Exception | None) -> None:
+        """Log the call and record it for /arke/health."""
+        elapsed = _time.monotonic() - t0
+        _log(f"HTTP{status}" if status is not None else f"FAIL:{type(error).__name__}", elapsed)
+        telemetry.record_forward("forge", method, status, elapsed * 1000)
+        if status is not None:
+            telemetry.note(f"forge/{name}", status=status)
+        else:
+            telemetry.note(f"forge/{name}", error=f"{type(error).__name__}: {error}")
+
     headers = {"Content-Type": content_type} if content_type else {}
     headers.update(server_headers(name))
     req = urllib.request.Request(url, data=body, method=method, headers=headers)
@@ -435,15 +445,15 @@ def relay(upstream_path: str, *, method: str = "GET", body: bytes | None = None,
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             payload = resp.read()
-            _log(f"HTTP{resp.status}", _time.monotonic() - t0)
+            _done(resp.status, None)
             return resp.status, payload, resp.headers.get("Content-Type", "application/json")
     except urllib.error.HTTPError as e:
         # The forge answered with an error status → relay its EXACT code + body.
         ctype = e.headers.get("Content-Type", "application/json") if e.headers else "application/json"
-        _log(f"HTTP{e.code}", _time.monotonic() - t0)
+        _done(e.code, None)
         return e.code, e.read(), ctype
     except _TRANSIENT as e:
-        _log(f"FAIL:{type(e).__name__}", _time.monotonic() - t0)
+        _done(None, e)
         raise UpstreamUnavailable(
             f"render server {name!r} unreachable at {base}: "
             f"{type(e).__name__}: {e}") from e

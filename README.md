@@ -67,7 +67,8 @@ that exists is read: `$ARKE_CONFIG`, `./arke.yml`,
 every key. Arke never writes its config file.
 
 ```
-GET  /health              Arke liveness, pointing, pool, busy, discovered nodes (never probes the forge)
+GET  /arke/health        Arke's state from memory: version, config file, servers and their last
+                          outcome, gen kinds, two-hour counts (GET /health is the same body)
 GET  /servers             named servers + active + pool + busy + discovered
 POST /servers/active      switch, kept in the state directory
 *    /forge-neo/{path}    the passthrough
