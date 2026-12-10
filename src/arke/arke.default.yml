@@ -106,4 +106,5 @@ fleet_sampler:
 # answer 404 for every kind.
 gen:
   probe_seconds: 15
+  forward_timeout_s: 300     # the longest one forwarded call may take, in seconds
   kinds: {}
