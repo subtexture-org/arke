@@ -32,6 +32,8 @@ Adding a model is a config block, not code:
 
     gen:
       probe_seconds: 15
+      forward_timeout_s: 300           # optional: the longest one forwarded call may take.
+                                       # Raise it for a far server that receives uploads slowly.
       kinds:
         ltx:
           api: comfyui                 # told to callers; Arke does not act on it
@@ -70,7 +72,8 @@ import urllib.request
 from . import config
 
 _PROBE_TIMEOUT_S = 6.0
-_FORWARD_TIMEOUT_S = 300.0     # the slowest call is a finished clip being downloaded
+_FORWARD_TIMEOUT_S = 300.0     # default; gen.forward_timeout_s overrides it. The slowest call is
+                               # a transfer to a far clip server (a start image up, a clip down).
 _guard = threading.Lock()
 _table: dict[str, dict[str, dict]] = {}     # kind → server name → row
 _thread: threading.Thread | None = None
@@ -257,7 +260,7 @@ def forward(kind: str, name: str, row: dict, path: str, *, method: str, body: by
     t0 = time.time()
     try:
         try:
-            with urllib.request.urlopen(req, timeout=_FORWARD_TIMEOUT_S) as r:
+            with urllib.request.urlopen(req, timeout=float(spec().get("forward_timeout_s") or _FORWARD_TIMEOUT_S)) as r:
                 status, payload, hdrs = r.status, r.read(), r.headers
         except urllib.error.HTTPError as e:
             status, payload, hdrs = e.code, e.read(), e.headers
