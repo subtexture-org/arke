@@ -1,11 +1,10 @@
-# salad-forge v2.2 — the node's ONLY listener on :8000. Rendered from this template
-# at boot (envsubst) so the forge credential for /healthz never lives in the image.
+# salad-forge: the node's only listener on :8000. Rendered from this template at
+# boot (envsubst) so the Forge credential for /healthz is never in the image.
 #
-# WHAT THIS IS FOR (audit 2026-09-02): the v2.1 container forwarded :8000 straight
-# to forge with socat, so anyone past the Salad gateway had the whole Gradio UI,
-# /docs, /config, /internal/sysinfo, every script, and a WRITABLE /options. This
-# proxy passes exactly the seven paths Iris/Arke use — the SCOPES table in
-# iris/neoforge_proxy.py — with the method each needs, and 404s everything else.
+# Forwarding :8000 straight to Forge would give anyone who can reach the node the
+# whole web UI, /docs, /config, /internal/sysinfo, every script and a writable
+# /options. This proxy passes exactly the seven paths a render caller uses, each
+# with the method it needs, and answers 404 for everything else.
 # /options is read-only from outside: the recipe is read here, never set here.
 #
 # Forge itself binds 127.0.0.1:7860 and requires --api-auth; Arke sends the Basic

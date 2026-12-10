@@ -4,13 +4,13 @@
   <state>/subtexture/logs/arke.log[.1]        (arke-req lines: node, status, seconds, images=N px=WxH)
 <state> is $XDG_STATE_HOME or ~/.local/state.
 
-    scripts/fleet_report.py [--since 2026-09-07T00:00:00Z] [--until ...]
+    scripts/fleet_report.py [--since 2030-01-01T00:00:00Z] [--until ...]
 
 Per group: machine-hours running, machine-hours pulling/creating, dollars (running
 hours x the group's price), requests, images, images per running hour, dollars per
 image. Prices come from Salad's gpu-classes API for the group's priority; a group
 mixing 3090 and 3090 Ti is charged at the midpoint (<=5% error either way).
-A request line without images= (logged before 2026-09-07) counts its images from the
+A request line without images= counts its images from the
 nearest preceding arke-reshape line for the same node, else as 1."""
 import csv, re, sys, time
 from collections import defaultdict

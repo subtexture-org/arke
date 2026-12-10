@@ -1,24 +1,21 @@
-# salad-forge — forge-neo + Krea2 V2 models, baked, for SaladCloud nodes.
+# salad-forge: forge-neo with its models baked in, for SaladCloud nodes.
 # Build happens on a throwaway RunPod pod with bare kaniko (see RUNBOOK.md).
 #
-# CRITICAL: the base image is THE SAME image the build pod runs. Bare kaniko
-# unpacks the base over the pod's live filesystem without cleaning it first;
-# with a foreign base (debian-on-ubuntu) the leftover host files form a
-# chimera that fails one library at a time (measured: dpkg statoverride, then
-# glibc 2.36-vs-2.38). Base == host makes the extraction an identity
-# operation and the whole failure class vanishes. If the pod image changes,
-# change this FROM to match it.
+# The base image must be the same image the build pod runs. Bare kaniko unpacks
+# the base over the pod's live filesystem without cleaning it first; with a
+# different base the leftover host files mix two distributions and the build
+# fails one library at a time. If the pod image changes, change this FROM to
+# match it.
 #
-# Everything identifying is deliberately absent: neutral names, no env vars
-# carrying account info, only public code and public model weights inside.
+# Nothing identifying is in the image: neutral names, no environment variables
+# carrying account details, only public code and public model weights.
 
 FROM runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404
 
-# v2.2 (2026-09-02): nginx is the allowlisting front on :8000 (seven sdapi paths, see
-# nginx.conf.template) — the socat forward it replaced gave anyone past the gateway the
-# whole UI. gettext-base supplies envsubst for nginx's one secret;
+# nginx is the allowlisting front on :8000 (seven sdapi paths, see
+# nginx.conf.template). gettext-base supplies envsubst for nginx's one secret.
 # tailscale (static build, pinned) lets the node join the tailnet from inside the
-# container in userspace mode, so Arke reaches it directly and the gateway can be off.
+# container in userspace mode, so Arke reaches it directly with no public gateway.
 ARG TAILSCALE_VERSION=1.102.3
 RUN apt-get update && apt-get install -y --no-install-recommends \
         nginx gettext-base ca-certificates curl libgl1 libglib2.0-0 \

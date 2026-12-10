@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Downloads the three model files into ./models/ and verifies every SHA-256
-# against the values proven on the production RunPod volume.
+# against the known values.
 #
 # Usage:  CIVITAI_TOKEN=<token> ./fetch-models.sh
 # The token is passed via environment for the ONE checkpoint download and is

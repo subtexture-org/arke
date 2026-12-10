@@ -2,17 +2,17 @@
 import base64
 
 STATUS = {
-    "Self": {"HostName": "robs-mac", "TailscaleIPs": ["100.64.0.1"]},
+    "Self": {"HostName": "workstation", "TailscaleIPs": ["192.0.2.1"]},
     "Peer": {
         "nodekey:aaa": {"HostName": "forge-abc123", "DNSName": "forge-abc123.tail.ts.net.",
-                        "TailscaleIPs": ["100.64.0.10", "fd7a::10"], "Online": True,
+                        "TailscaleIPs": ["192.0.2.10", "fd7a::10"], "Online": True,
                         "Tags": ["tag:forge"]},
         "nodekey:bbb": {"HostName": "forge-def456", "DNSName": "forge-def456.tail.ts.net.",
-                        "TailscaleIPs": ["100.64.0.11"], "Online": False,
+                        "TailscaleIPs": ["192.0.2.11"], "Online": False,
                         "Tags": ["tag:forge"]},
-        "nodekey:ccc": {"HostName": "forge-lap789", "TailscaleIPs": ["100.64.0.12"],
+        "nodekey:ccc": {"HostName": "forge-lap789", "TailscaleIPs": ["192.0.2.12"],
                         "Online": True, "Tags": ["tag:forge", "tag:forge-laptop"]},
-        "nodekey:ddd": {"HostName": "printer", "TailscaleIPs": ["100.64.0.50"],
+        "nodekey:ddd": {"HostName": "printer", "TailscaleIPs": ["192.0.2.50"],
                         "Online": True, "Tags": []},
         "nodekey:eee": {"HostName": "v6only", "TailscaleIPs": ["fd7a::99"],
                         "Online": True, "Tags": ["tag:forge"]},
@@ -24,7 +24,7 @@ def test_parse_peers_keeps_only_tagged_v4_peers():
     from arke import discovery
     peers = discovery.parse_peers(STATUS, tag="tag:forge", port=8000)
     assert set(peers) == {"forge-abc123", "forge-def456", "forge-lap789"}
-    assert peers["forge-abc123"]["url"] == "http://100.64.0.10:8000"
+    assert peers["forge-abc123"]["url"] == "http://192.0.2.10:8000"
     assert peers["forge-abc123"]["online"] is True
     assert peers["forge-def456"]["online"] is False
     assert "printer" not in peers and "v6only" not in peers
@@ -38,7 +38,7 @@ def test_servers_are_ready_online_peers_only(monkeypatch):
     peers["forge-lap789"]["ready"] = False         # still loading its model
     monkeypatch.setattr(discovery, "_peers", peers)
     monkeypatch.setattr(discovery, "_peers_at", time.time())
-    assert discovery.servers() == {"forge-abc123": "http://100.64.0.10:8000"}
+    assert discovery.servers() == {"forge-abc123": "http://192.0.2.10:8000"}
     # a stale reading is no reading
     monkeypatch.setattr(discovery, "_peers_at", time.time() - 10_000)
     assert discovery.servers() == {}
@@ -74,8 +74,8 @@ def test_relay_merges_discovered_after_static(monkeypatch):
     monkeypatch.setattr(discovery, "_peers", peers)
     monkeypatch.setattr(discovery, "_peers_at", time.time())
     monkeypatch.setattr(discovery, "spec", lambda: {"pool": True, "api_auth": "forge:x"})
-    cfg = {"render_servers": {"clxbox": "http://clxbox.local:7860"},
-           "render_pool": {"enabled": ["clxbox"]}, "active": "clxbox"}
+    cfg = {"render_servers": {"local-box": "http://local-box.example:7860"},
+           "render_pool": {"enabled": ["local-box"]}, "active": "local-box"}
 
     def fake_get(*keys, default=None):
         node = cfg
@@ -86,10 +86,10 @@ def test_relay_merges_discovered_after_static(monkeypatch):
         return node
     monkeypatch.setattr(config, "get", fake_get)
 
-    assert relay.servers() == {"clxbox": "http://clxbox.local:7860",
-                               "forge-abc123": "http://100.64.0.10:8000"}
-    assert relay.pool_names() == ["clxbox", "forge-abc123"]     # static first
-    assert relay.server_headers("clxbox") == {}
+    assert relay.servers() == {"local-box": "http://local-box.example:7860",
+                               "forge-abc123": "http://192.0.2.10:8000"}
+    assert relay.pool_names() == ["local-box", "forge-abc123"]     # static first
+    assert relay.server_headers("local-box") == {}
     assert relay.server_headers("forge-abc123")["Authorization"].startswith("Basic ")
 
 
@@ -97,11 +97,11 @@ def test_best_fit_tries_smallest_capable_backend_first(monkeypatch):
     from arke import discovery, relay, config
     import time
     peers = discovery.parse_peers({"Peer": {
-        "a": {"HostName": "forge-5090", "TailscaleIPs": ["100.64.0.20"], "Online": True,
+        "a": {"HostName": "forge-5090", "TailscaleIPs": ["192.0.2.20"], "Online": True,
               "Tags": ["tag:forge", "tag:forge-5090"]},
-        "b": {"HostName": "forge-3090", "TailscaleIPs": ["100.64.0.21"], "Online": True,
+        "b": {"HostName": "forge-3090", "TailscaleIPs": ["192.0.2.21"], "Online": True,
               "Tags": ["tag:forge", "tag:forge-3090"]},
-        "c": {"HostName": "forge-4090", "TailscaleIPs": ["100.64.0.22"], "Online": True,
+        "c": {"HostName": "forge-4090", "TailscaleIPs": ["192.0.2.22"], "Online": True,
               "Tags": ["tag:forge", "tag:forge-4090"]},
     }}, tag="tag:forge", port=8000)
     for p in peers.values():
@@ -151,9 +151,9 @@ def test_oversize_job_is_reshaped_onto_biggest_free_card(monkeypatch):
     from arke import discovery, relay, config
     import time
     peers = discovery.parse_peers({"Peer": {
-        "b": {"HostName": "forge-3090", "TailscaleIPs": ["100.64.0.21"], "Online": True,
+        "b": {"HostName": "forge-3090", "TailscaleIPs": ["192.0.2.21"], "Online": True,
               "Tags": ["tag:forge", "tag:forge-3090"]},
-        "c": {"HostName": "forge-4090", "TailscaleIPs": ["100.64.0.22"], "Online": True,
+        "c": {"HostName": "forge-4090", "TailscaleIPs": ["192.0.2.22"], "Online": True,
               "Tags": ["tag:forge", "tag:forge-4090"]},
     }}, tag="tag:forge", port=8000)
     for p in peers.values():
@@ -177,14 +177,14 @@ def test_oversize_job_is_reshaped_onto_biggest_free_card(monkeypatch):
 
 
 def test_reshape_when_exact_fit_card_is_busy(monkeypatch):
-    """2026-09-03 hole: clxbox (cap 4) busy, a cap-3 node idle, a 4-image job →
+    """local-box (cap 4) busy, a cap-3 node idle, a 4-image job →
     must come back reshaped (2×2) on the idle node, not 'busy'."""
     from arke import relay
-    monkeypatch.setattr(relay, "pool_names", lambda: ["clxbox", "s3-1"])
-    monkeypatch.setattr(relay, "servers", lambda: {"clxbox": "http://a", "s3-1": "http://b"})
-    caps = {"clxbox": 4, "s3-1": 3}
+    monkeypatch.setattr(relay, "pool_names", lambda: ["local-box", "s3-1"])
+    monkeypatch.setattr(relay, "servers", lambda: {"local-box": "http://a", "s3-1": "http://b"})
+    caps = {"local-box": 4, "s3-1": 3}
     monkeypatch.setattr(relay, "server_max_batch", lambda n: caps[n])
-    assert relay._lock_for("clxbox").acquire(blocking=False)      # clxbox mid-render
+    assert relay._lock_for("local-box").acquire(blocking=False)      # local-box mid-render
     try:
         assert relay.fits_anywhere(4) is True                      # a fitting card EXISTS
         assert relay.acquire_render_backend(images=4) is None      # ...but is not free
@@ -192,42 +192,42 @@ def test_reshape_when_exact_fit_card_is_busy(monkeypatch):
         assert found == ("s3-1", 2, 2)
         relay._lock_for("s3-1").release()
     finally:
-        relay._lock_for("clxbox").release()
+        relay._lock_for("local-box").release()
 
 
 def test_recreated_container_wins_over_its_ghost():
     """Same HostName twice: the stale offline entry (listed LAST) must not shadow
-    the live one. The 2026-09-04 case: Arke rendered into 100.101.173.68 for 20 min."""
+    the live one."""
     from arke.discovery import parse_peers
     status = {"Peer": {
         "a": {"HostName": "forge-x", "DNSName": "forge-x-1.ts.net.", "Online": True,
-              "TailscaleIPs": ["100.95.188.108"], "Tags": ["tag:forge"],
-              "LastHandshake": "2026-09-03T18:47:24-07:00"},
+              "TailscaleIPs": ["198.51.100.8"], "Tags": ["tag:forge"],
+              "LastHandshake": "2030-01-01T00:00:00Z"},
         "b": {"HostName": "forge-x", "DNSName": "forge-x.ts.net.", "Online": False,
-              "TailscaleIPs": ["100.101.173.68"], "Tags": ["tag:forge"],
+              "TailscaleIPs": ["198.51.100.68"], "Tags": ["tag:forge"],
               "LastHandshake": "0001-01-01T00:00:00Z"},
     }}
     got = parse_peers(status, tag="tag:forge", port=8000)
     assert list(got) == ["forge-x"]
-    assert got["forge-x"]["url"] == "http://100.95.188.108:8000" and got["forge-x"]["online"]
+    assert got["forge-x"]["url"] == "http://198.51.100.8:8000" and got["forge-x"]["online"]
     assert "_hs" not in got["forge-x"]
     # reversed order gives the same answer
     status["Peer"] = dict(reversed(list(status["Peer"].items())))
-    assert parse_peers(status, tag="tag:forge", port=8000)["forge-x"]["url"] == "http://100.95.188.108:8000"
+    assert parse_peers(status, tag="tag:forge", port=8000)["forge-x"]["url"] == "http://198.51.100.8:8000"
 
 
 def test_fastest_order_puts_the_ranked_fast_cards_first(monkeypatch):
     """render_pool.order: fastest — the 5090s take every job they fit, the local box
-    next, the 3090s soak up overflow; an unranked node goes last. 2026-09-04: with
-    every flight at batch 4, best-fit left the 5090s answering only health polls."""
+    next, the 3090s soak up overflow; an unranked node goes last. With every
+    job the same size, best-fit would never reach the fast cards."""
     from arke import discovery, relay, config
     import time
     peers = discovery.parse_peers({"Peer": {
-        "a": {"HostName": "forge-3090", "TailscaleIPs": ["100.64.0.21"], "Online": True,
+        "a": {"HostName": "forge-3090", "TailscaleIPs": ["192.0.2.21"], "Online": True,
               "Tags": ["tag:forge", "tag:forge-3090"]},
-        "b": {"HostName": "forge-5090", "TailscaleIPs": ["100.64.0.20"], "Online": True,
+        "b": {"HostName": "forge-5090", "TailscaleIPs": ["192.0.2.20"], "Online": True,
               "Tags": ["tag:forge", "tag:forge-5090"]},
-        "c": {"HostName": "forge-mystery", "TailscaleIPs": ["100.64.0.22"], "Online": True,
+        "c": {"HostName": "forge-mystery", "TailscaleIPs": ["192.0.2.22"], "Online": True,
               "Tags": ["tag:forge"]},
     }}, tag="tag:forge", port=8000)
     for p in peers.values():
@@ -236,11 +236,11 @@ def test_fastest_order_puts_the_ranked_fast_cards_first(monkeypatch):
     monkeypatch.setattr(discovery, "_peers_at", time.time())
     monkeypatch.setattr(discovery, "spec", lambda: {
         "pool": True, "max_batch_by_tag": {"tag:forge-3090": 4, "tag:forge-5090": 6}})
-    cfg = {"render_servers": {"clxbox": "http://clxbox.local:7860"},
-           "render_server_limits": {"clxbox": {"max_batch": 4}},
-           "render_pool": {"enabled": ["clxbox"], "order": "fastest",
-                           "speed_rank": {"tag:forge-5090": 1, "clxbox": 2, "tag:forge-3090": 3}},
-           "active": "clxbox"}
+    cfg = {"render_servers": {"local-box": "http://local-box.example:7860"},
+           "render_server_limits": {"local-box": {"max_batch": 4}},
+           "render_pool": {"enabled": ["local-box"], "order": "fastest",
+                           "speed_rank": {"tag:forge-5090": 1, "local-box": 2, "tag:forge-3090": 3}},
+           "active": "local-box"}
 
     def fake_get(*keys, default=None):
         node = cfg
@@ -252,10 +252,10 @@ def test_fastest_order_puts_the_ranked_fast_cards_first(monkeypatch):
     monkeypatch.setattr(config, "get", fake_get)
     monkeypatch.setattr(relay, "_backend_locks", {})
 
-    assert relay._dispatch_order() == ["forge-5090", "clxbox", "forge-3090", "forge-mystery"]
+    assert relay._dispatch_order() == ["forge-5090", "local-box", "forge-3090", "forge-mystery"]
     # a batch-4 job lands on the 5090 first; the next, with the 5090 busy, on the local box
     assert relay.acquire_render_backend(images=4) == "forge-5090"
-    assert relay.acquire_render_backend(images=4) == "clxbox"
+    assert relay.acquire_render_backend(images=4) == "local-box"
     # best_fit is still there when asked for by name
     cfg["render_pool"]["order"] = "best_fit"
     monkeypatch.setattr(relay, "_backend_locks", {})
@@ -264,31 +264,31 @@ def test_fastest_order_puts_the_ranked_fast_cards_first(monkeypatch):
 
 
 def test_one_missed_probe_keeps_a_ready_node_two_drop_it(monkeypatch):
-    """Discovery strikes (2026-09-04): a busy node that answers /healthz late is not
+    """Discovery strikes: a busy node that answers /healthz late is not
     gone. One miss keeps it ready (and says so); the second in a row takes it out;
     a hit resets the count. A node that was never ready needs a hit to join."""
     from arke import discovery
     doc = {"Peer": {
-        "a": {"HostName": "forge-a", "TailscaleIPs": ["100.64.0.1"], "Online": True, "Tags": ["tag:forge"]},
-        "b": {"HostName": "forge-b", "TailscaleIPs": ["100.64.0.2"], "Online": True, "Tags": ["tag:forge"]},
+        "a": {"HostName": "forge-a", "TailscaleIPs": ["192.0.2.1"], "Online": True, "Tags": ["tag:forge"]},
+        "b": {"HostName": "forge-b", "TailscaleIPs": ["192.0.2.2"], "Online": True, "Tags": ["tag:forge"]},
     }}
     monkeypatch.setattr(discovery, "spec", lambda: {"tag": "tag:forge", "port": 8000})
     monkeypatch.setattr(discovery, "headers", lambda: {})
     monkeypatch.setattr(discovery, "_status_json", lambda s: doc)
     monkeypatch.setattr(discovery, "_peers", {})
     monkeypatch.setattr(discovery, "_peers_at", 0.0)
-    verdict = {"http://100.64.0.1:8000": (True, None), "http://100.64.0.2:8000": (False, "timed out")}
+    verdict = {"http://192.0.2.1:8000": (True, None), "http://192.0.2.2:8000": (False, "timed out")}
     monkeypatch.setattr(discovery, "_healthy", lambda url, hdrs: verdict[url])
 
     discovery.refresh()
     assert sorted(discovery.servers()) == ["forge-a"]          # b never answered: not in
-    verdict["http://100.64.0.1:8000"] = (False, "timed out")     # a misses once
+    verdict["http://192.0.2.1:8000"] = (False, "timed out")     # a misses once
     discovery.refresh()
     assert sorted(discovery.servers()) == ["forge-a"]          # still in, on one strike
     assert "probe miss 1/2" in discovery.snapshot()["peers"]["forge-a"]["error"]
     discovery.refresh()                                          # a misses twice
     assert discovery.servers() == {}
-    verdict["http://100.64.0.1:8000"] = (True, None)             # a answers again
+    verdict["http://192.0.2.1:8000"] = (True, None)             # a answers again
     discovery.refresh()
     assert sorted(discovery.servers()) == ["forge-a"]
     assert discovery.snapshot()["peers"]["forge-a"]["error"] is None
@@ -299,11 +299,11 @@ def test_group_tags_replace_the_advertised_class_tags_with_the_true_one():
     key's exact set). apply_group_tags puts the class tag Salad knows back on."""
     from arke import discovery
     found = discovery.parse_peers({"Peer": {
-        "a": {"HostName": "forge-aaaa-1", "TailscaleIPs": ["100.64.0.1"], "Online": True,
+        "a": {"HostName": "forge-aaaa-1", "TailscaleIPs": ["192.0.2.1"], "Online": True,
               "Tags": ["tag:forge", "tag:forge-3090", "tag:forge-5090"]},
-        "b": {"HostName": "forge-bbbb-2", "TailscaleIPs": ["100.64.0.2"], "Online": True,
+        "b": {"HostName": "forge-bbbb-2", "TailscaleIPs": ["192.0.2.2"], "Online": True,
               "Tags": ["tag:forge", "tag:forge-3090", "tag:forge-5090"]},
-        "c": {"HostName": "forge-cccc-3", "TailscaleIPs": ["100.64.0.3"], "Online": True,
+        "c": {"HostName": "forge-cccc-3", "TailscaleIPs": ["192.0.2.3"], "Online": True,
               "Tags": ["tag:forge", "tag:forge-3090", "tag:forge-5090"]},
     }}, tag="tag:forge", port=8000)
     discovery.apply_group_tags(found, {"aaaa-1": "tag:forge-5090", "bbbb-2": "tag:forge-3090"},

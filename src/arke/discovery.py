@@ -1,31 +1,23 @@
-"""arke.discovery — render servers that announce THEMSELVES.
+"""arke.discovery: render servers found on the tailnet.
 
-WHY (2026-09-02): every Salad node sat behind ONE public gateway hostname,
-guarded by one org-wide API key — the same key that runs the billing. Anyone
-holding it had the whole forge web UI, a writable /options, and /internal/sysinfo.
-And because the gateway is a single door, Arke had to invent N names for it and
-ask Salad's control plane how many machines were really behind them — the
-least-connections balancer could still stack two jobs on one
-box, and every request lived under the gateway's 125s wall.
+A render node joins the tailnet carrying a tag, and Arke finds it by asking the
+local tailscale daemon which peers with that tag are online. Each node is its own
+name with its own address and its own one-job lock, and the render path to it is
+the tailnet's encrypted link: no shared public gateway, no shared gateway key and
+no gateway request-time limit.
 
-THE SHAPE NOW: each node joins the tailnet on boot (tailscaled in userspace mode,
-inside the container — no /dev/net/tun needed) carrying a tag, and Arke finds it by
-asking the LOCAL tailscale daemon who is online with that tag. Every node is its own
-name with its own address — one name, one box, one lock, exactly the honest case
-relay.py was designed around. No gateway, no public hostname, no wall, no
-control-plane probe, and the render path is WireGuard end to end.
+Off unless the config has (shown as YAML; TOML carries the same keys):
 
     render_discovery:
       tailscale:
         tag: "tag:forge"           # peers carrying this tag join the pool
         port: 8000                 # the node's allowlisting nginx (see deploy/salad)
-        api_auth: "forge:<secret>" # forge --api-auth on the node; sent as Basic
+        api_auth_file: forge-auth  # secret file holding user:password; sent as Basic
         pool: true                 # discovered nodes are pool members (default true)
         max_batch: 3               # per-node cap; None = unlimited
         max_batch_by_tag:          # a slower class gets smaller jobs (optional)
           "tag:forge-laptop": 2
         refresh_seconds: 15
-        bin: "tailscale"           # override if the CLI is not on PATH
 
 A node is admitted only when it is BOTH online on the tailnet AND answering its
 own /healthz (which the node's nginx only passes once forge itself answers) — so a
@@ -33,7 +25,7 @@ box that is still loading its model is discovered but not yet dispatched to.
 
 DEGRADED IS NOT BROKEN: `tailscale` missing, daemon
 down, malformed JSON → keep the last good peer set and record the error; the
-static render_servers in arke.yml are untouched by any of this. Renders never
+static render_servers in the config are untouched by any of this. Renders never
 wait on discovery — the dispatch path reads a cached dict.
 """
 from __future__ import annotations
@@ -72,9 +64,9 @@ _thread_guard = threading.Lock()
 def parse_peers(status: dict, *, tag: str, port: int) -> dict[str, dict]:
     """The tagged peers in one `tailscale status --json` document → {name: peer}.
     Pure, so it can be tested on a canned document. IPv4 preferred for the URL
-    (a bare v6 literal needs brackets and Salad's stack is v4-first anyway).
-    Hostname is the name; it is what the node chose for itself at `tailscale up`
-    (forge-<SALAD_MACHINE_ID>), so it is unique and survives an IP change."""
+    (a bare v6 literal needs brackets).
+    The hostname is the name: the node chose it for itself at `tailscale up`, so
+    it is unique and survives an IP change."""
     found: dict[str, dict] = {}
     for peer in tailnet.peers(status):
         if tag not in peer["tags"]:
@@ -149,10 +141,9 @@ def refresh() -> None:
         if ok:
             peer["ready"], peer["error"], peer["strikes"] = True, None, 0
             continue
-        # STRIKES (2026-09-04): a node in the middle of a batch answers /healthz late,
-        # not never — one 3090 was dropped and re-added eleven times in twenty minutes
-        # on 3-second timeouts while it was simply busy. One miss keeps yesterday's
-        # verdict and notes it; a node is out only after _HEALTH_STRIKES in a row.
+        # A node in the middle of a batch answers its health probe late, not never.
+        # One miss keeps the previous verdict and notes it; a node is out only
+        # after _HEALTH_STRIKES misses in a row.
         strikes = int(was.get("strikes") or 0) + 1
         peer["strikes"] = strikes
         if was.get("ready") and strikes < _HEALTH_STRIKES:
@@ -267,18 +258,17 @@ def start() -> None:
 
 
 # ── class tags from the Salad group a machine belongs to ─────────────────────
-# WHY (2026-09-04): Tailscale makes a node advertise the auth key's EXACT tag set —
-# a subset is "invalid or not permitted". With one forge key carrying tag:forge,
-# tag:forge-3090 and tag:forge-5090, every node arrives wearing all three, and
-# max_batch_by_tag / speed_rank can no longer tell a 3090 from a 5090. The Salad
-# control plane knows which group (class) each machine is in, so discovery asks it
-# (cached, never on the request path) and rewrites the class tags to the one that
-# is true. Config, under render_discovery.tailscale:
+# Tailscale makes a node advertise its auth key's exact tag set. When one key
+# carries several class tags, every node arrives with all of them, and
+# max_batch_by_tag / speed_rank cannot tell the classes apart. Salad's control
+# plane knows which group each machine is in, so discovery asks it (cached, never
+# on the request path) and keeps only the class tag that is true. Config, under
+# render_discovery.tailscale:
 #
 #     salad_groups:
-#       org: repolex-ai
-#       project: m3rc-magic
-#       api_key_file: ~/.config/arke/salad-api-key
+#       org: <salad organization>
+#       project: <salad project>
+#       api_key_file: salad-api-key
 #       refresh_seconds: 60
 #       tags:                      # Salad group name → the class tag it means
 #         forge-3090: "tag:forge-3090"
@@ -286,7 +276,7 @@ def start() -> None:
 #
 # A node whose machine id is in no listed group keeps its advertised tags untouched.
 # A failed Salad call keeps the last map; no map yet means tags stay as advertised
-# (first-match ambiguity, logged once).
+# (the first matching tag is used; logged once).
 _groups_map: dict[str, str] = {}      # machine_id → class tag
 _groups_at: float = 0.0
 _groups_warned = False

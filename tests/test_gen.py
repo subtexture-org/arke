@@ -141,14 +141,14 @@ class GenTest(unittest.TestCase):
 
     def test_tailscale_peers(self):
         status = {"Peer": {
-            "a": {"HostName": "ltx-1", "Online": True, "TailscaleIPs": ["100.1.1.1", "fd7a::1"], "Tags": ["tag:ltx"]},
-            "b": {"HostName": "ltx-2", "Online": False, "TailscaleIPs": ["100.1.1.2"]},
-            "c": {"HostName": "percept-3", "Online": True, "TailscaleIPs": ["100.1.1.3"]},
+            "a": {"HostName": "ltx-1", "Online": True, "TailscaleIPs": ["192.0.2.1", "fd7a::1"], "Tags": ["tag:ltx"]},
+            "b": {"HostName": "ltx-2", "Online": False, "TailscaleIPs": ["192.0.2.2"]},
+            "c": {"HostName": "percept-3", "Online": True, "TailscaleIPs": ["192.0.2.3"]},
         }}
         self.assertEqual(gen._tailscale_peers({"hostname_prefix": "ltx-", "port": 8000}, status),
-                         {"ltx-1": "http://100.1.1.1:8000"})
+                         {"ltx-1": "http://192.0.2.1:8000"})
         self.assertEqual(gen._tailscale_peers({"tag": "tag:ltx", "port": 9}, status),
-                         {"ltx-1": "http://100.1.1.1:9"})
+                         {"ltx-1": "http://192.0.2.1:9"})
 
 
 if __name__ == "__main__":
