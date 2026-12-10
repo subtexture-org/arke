@@ -154,7 +154,8 @@ def list_servers() -> dict:
 async def set_active(request: Request) -> Response:
     body = await request.body()
     try:
-        name = json.loads(body or b"{}").get("name")
+        doc = json.loads(body or b"{}")
+        name = doc.get("name") if isinstance(doc, dict) else None
     except ValueError:
         name = None
     if not name:
@@ -187,11 +188,8 @@ _GPU_PINNED_PATHS = {"sdapi/v1/extra-single-image"}
 def _job_images(body: bytes) -> int | None:
     """batch_size × n_iter from a GPU POST body — how many images the job asks for.
     None on unparseable body (an unsized job never lands on a capped server)."""
-    try:
-        d = json.loads(body or b"{}")
-        return int(d.get("batch_size", 1) or 1) * int(d.get("n_iter", 1) or 1)
-    except (ValueError, TypeError, json.JSONDecodeError):
-        return None
+    shape = relay.job_shape(body)
+    return shape["images"] if shape else None
 
 
 def _reshape_body(body: bytes, batch_size: int, n_iter: int) -> bytes:

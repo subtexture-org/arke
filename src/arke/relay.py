@@ -289,6 +289,25 @@ def acquire_reshaped(images: int) -> tuple[str, int, int] | None:
     return None
 
 
+def job_shape(body: bytes | None) -> dict | None:
+    """The size of a txt2img/img2img job, read from its JSON body:
+    {images, batch_size, n_iter, steps, width, height}, where images is
+    batch_size × n_iter. None when the body is not a JSON object or a field is not a
+    number; such a job is unsized, and an unsized job never lands on a capped server.
+    The one body parser: dispatch and the request log both use it."""
+    try:
+        d = json.loads(body or b"{}")
+        if not isinstance(d, dict):
+            return None
+        batch_size = int(d.get("batch_size", 1) or 1)
+        n_iter = int(d.get("n_iter", 1) or 1)
+        return {"images": batch_size * n_iter, "batch_size": batch_size, "n_iter": n_iter,
+                "steps": int(d.get("steps", 0) or 0),
+                "width": int(d.get("width", 0) or 0), "height": int(d.get("height", 0) or 0)}
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 def release_render_backend(name: str) -> None:
     _lock_for(name).release()
 
@@ -330,13 +349,10 @@ def relay(upstream_path: str, *, method: str = "GET", body: bytes | None = None,
     # instance samples in ~/.config/arke/fleet-samples.csv).
     shape = ""
     if method == "POST" and body and upstream_path.strip("/").endswith(("txt2img", "img2img")):
-        try:
-            j = json.loads(body)
-            n = int(j.get("batch_size", 1) or 1) * int(j.get("n_iter", 1) or 1)
-            shape = (f" images={n} batch={int(j.get('batch_size', 1) or 1)} steps={int(j.get('steps', 0) or 0)}"
-                     f" px={int(j.get('width', 0) or 0)}x{int(j.get('height', 0) or 0)}")
-        except (ValueError, TypeError, AttributeError):
-            shape = ""
+        j = job_shape(body)
+        if j is not None:
+            shape = (f" images={j['images']} batch={j['batch_size']} steps={j['steps']}"
+                     f" px={j['width']}x{j['height']}")
 
     def _log(outcome: str, elapsed: float):
         ts = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="milliseconds")

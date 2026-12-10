@@ -22,14 +22,11 @@ key shows in the data; a gap in the timestamps means Arke was down.
 from __future__ import annotations
 
 import csv
-import json
-import os
 import sys
 import threading
 import time
-import urllib.request
 
-from . import config
+from . import config, salad
 
 _thread: threading.Thread | None = None
 _guard = threading.Lock()
@@ -45,28 +42,21 @@ def samples_path():
     return config.state_dir() / "fleet-samples.csv"
 
 
-def _get(url: str, key: str) -> dict:
-    req = urllib.request.Request(url, headers={"Salad-Api-Key": key,
-                                               "User-Agent": "arke-fleet-sampler"})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return json.loads(r.read())
-
-
 def sample(s: dict) -> list[list]:
     """One round: every group in the project, read from Salad each time, so a new
-    group is sampled from its first minute."""
+    group is sampled from its first minute. A missing key or a failed listing is one
+    `error:<Type>` row."""
     ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    key = open(os.path.expanduser(str(s["api_key_file"]))).read().strip()
-    base = (f"https://api.salad.com/api/public/organizations/{s['org']}"
-            f"/projects/{s['project']}/containers")
+    org, project = s["org"], s["project"]
     try:
-        groups = [g["name"] for g in _get(base, key).get("items", [])]
+        key = salad.read_key(s["api_key_file"])
+        groups = [g["name"] for g in salad.groups(org, project, key)]
     except Exception as e:                            # noqa: BLE001
         return [[ts, "", "", f"error:{type(e).__name__}", 0, ""]]
     rows: list[list] = []
     for g in groups:
         try:
-            instances = _get(f"{base}/{g}/instances", key).get("instances") or []
+            instances = salad.instances(org, project, g, key)
         except Exception as e:                        # noqa: BLE001
             rows.append([ts, g, "", f"error:{type(e).__name__}", 0, ""])
             continue

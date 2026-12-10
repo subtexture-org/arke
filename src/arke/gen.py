@@ -59,17 +59,15 @@ a server that stops answering shows `up: false` with the error.
 """
 from __future__ import annotations
 
-import base64
 import json
-import os
-import subprocess
 import sys
 import threading
 import time
 import urllib.error
 import urllib.request
 
-from . import config
+from . import config, tailnet
+from .credentials import basic_auth, read_secret
 
 _PROBE_TIMEOUT_S = 6.0
 _FORWARD_TIMEOUT_S = 300.0     # default; gen.forward_timeout_s overrides it. The slowest call is
@@ -98,12 +96,16 @@ def forwards(kind: str) -> bool:
     return (kinds().get(kind) or {}).get("forward", True) is not False
 
 
-def _auth_header(server: dict) -> dict[str, str]:
+def _auth(server: dict) -> tuple[dict[str, str], str | None]:
+    """(headers, error) for one configured server. A server with an `auth_file` that
+    cannot be read gets an error instead of headers; it alone is reported down."""
     path = server.get("auth_file")
     if not path:
-        return {}
-    cred = open(os.path.expanduser(str(path))).read().strip()
-    return {"Authorization": "Basic " + base64.b64encode(cred.encode()).decode()}
+        return {}, None
+    cred = read_secret(path)
+    if cred is None:
+        return {}, f"no credential at {path}"
+    return basic_auth(cred), None
 
 
 def _tailscale_peers(ts: dict, status: dict) -> dict[str, str]:
@@ -111,26 +113,15 @@ def _tailscale_peers(ts: dict, status: dict) -> dict[str, str]:
     Pure, so it can be tested on a canned `tailscale status --json` document."""
     prefix, tag, port = ts.get("hostname_prefix"), ts.get("tag"), ts["port"]
     found: dict[str, str] = {}
-    for peer in (status.get("Peer") or {}).values():
-        if not peer.get("Online"):
+    for peer in tailnet.peers(status):
+        if not peer["online"]:
             continue
-        host = str(peer.get("HostName") or "")
-        if prefix and not host.startswith(str(prefix)):
+        if prefix and not peer["host"].startswith(str(prefix)):
             continue
-        if tag and tag not in (peer.get("Tags") or []):
+        if tag and tag not in peer["tags"]:
             continue
-        ips = [ip for ip in (peer.get("TailscaleIPs") or []) if ":" not in ip]
-        if host and ips:
-            found[host] = f"http://{ips[0]}:{port}"
+        found[peer["host"]] = f"http://{peer['ipv4']}:{port}"
     return found
-
-
-def _tailscale_status() -> dict:
-    binary = str(spec().get("tailscale_bin") or "tailscale")
-    out = subprocess.run([binary, "status", "--json"], capture_output=True, text=True, timeout=10)
-    if out.returncode != 0:
-        raise RuntimeError((out.stderr or out.stdout).strip()[:200])
-    return json.loads(out.stdout)
 
 
 def _expand(kind: dict, status: dict | None) -> dict[str, dict]:
@@ -139,7 +130,8 @@ def _expand(kind: dict, status: dict | None) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for name, s in (kind.get("servers") or {}).items():
         s = s or {}
-        base = {"auth": _auth_header(s), "info": s.get("info") or {}}
+        auth, auth_error = _auth(s)
+        base = {"auth": auth, "auth_error": auth_error, "info": s.get("info") or {}}
         if s.get("url"):
             out[str(name)] = base | {"url": str(s["url"]).rstrip("/")}
         elif isinstance(s.get("tailscale"), dict) and status is not None:
@@ -160,6 +152,9 @@ def _probe(kind: dict, server: dict) -> dict:
            "error": None, "info": server["info"], "checked": time.time()}
     if server.get("from"):
         row["from"] = server["from"]
+    if server.get("auth_error"):
+        row["error"] = server["auth_error"]
+        return row
     try:
         req = urllib.request.Request(server["url"] + str(kind["probe_path"]), headers=server["auth"])
         with urllib.request.urlopen(req, timeout=_PROBE_TIMEOUT_S) as r:
@@ -183,7 +178,7 @@ def refresh() -> None:
     status = None
     if needs_ts:
         try:
-            status = _tailscale_status()
+            status = tailnet.status()
         except Exception as e:                        # noqa: BLE001
             print(f"arke-gen tailscale status FAILED {type(e).__name__}: {str(e)[:120]}",
                   file=sys.stderr)

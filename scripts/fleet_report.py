@@ -11,15 +11,21 @@ image. Prices come from Salad's gpu-classes API for the group's priority; a grou
 mixing 3090 and 3090 Ti is charged at the midpoint (<=5% error either way).
 A request line without images= (logged before 2026-09-07) counts its images from the
 nearest preceding arke-reshape line for the same node, else as 1."""
-import csv, json, os, re, sys, time, urllib.request
+import csv, re, sys, time
 from collections import defaultdict
 
-HOME = os.path.expanduser("~")
-STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or f"{HOME}/.local/state", "arke")
-SAMPLES = f"{STATE}/fleet-samples.csv"
-LOG = f"{STATE}/arke.log"
-KEY = open(f"{HOME}/.config/arke/salad-api-key").read().strip()
-ORG = "https://api.salad.com/api/public/organizations/repolex-ai"
+from arke import config, fleet_sampler, salad
+from arke.server import log_path
+
+SAMPLES = str(fleet_sampler.samples_path())
+LOG = str(log_path())
+# Organization, project and key file are the fleet sampler's, from Arke's config.
+_spec = config.get("fleet_sampler", default=None) or {}
+_missing = [k for k in ("org", "project", "api_key_file") if not _spec.get(k)]
+if _missing:
+    sys.exit(f"fleet_report: fleet_sampler is missing {_missing} in {config.override_path()}")
+ORG, PROJECT = str(_spec["org"]), str(_spec["project"])
+KEY = salad.read_key(_spec["api_key_file"])
 SAMPLE_H = 5 / 60.0
 
 def arg(name, default=None):
@@ -30,14 +36,10 @@ def arg(name, default=None):
 since = arg("--since", time.strftime("%Y-%m-%dT00:00:00Z", time.gmtime()))
 until = arg("--until", "9999")
 
-def api(path):
-    req = urllib.request.Request(f"{ORG}/{path}", headers={"Salad-Api-Key": KEY, "User-Agent": "arke-fleet-report"})
-    return json.loads(urllib.request.urlopen(req, timeout=20).read())
-
 # price per running hour per group = mean over its gpu classes at its priority
-classes = {g["id"]: g for g in api("gpu-classes")["items"]}
+classes = {g["id"]: g for g in salad.gpu_classes(ORG, KEY)}
 price = {}
-for g in api("projects/m3rc-magic/containers")["items"]:
+for g in salad.groups(ORG, PROJECT, KEY):
     pri = g.get("priority") or g["container"].get("priority") or "low"
     ps = []
     for cid in g["container"]["resources"].get("gpu_classes") or []:
