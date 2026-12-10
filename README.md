@@ -38,14 +38,18 @@ POST. The `/options` family-defaults fill stays in Iris, its sole caller.
 
 ```
 uv sync
-.venv/bin/arke start   # serves in the foreground
-.venv/bin/arke stop    # ends the running Arke and waits for it to exit
+.venv/bin/arke daemon start     # start detached; returns once health answers
+.venv/bin/arke daemon status    # exit status 0 when running, 3 when not
+.venv/bin/arke daemon stop      # end the running Arke and wait for it to exit
+.venv/bin/arke daemon run       # serve in the foreground (`arke start` is the same)
 ```
 
-Arke appends its log to `~/.local/state/arke/arke.log`. With `fleet_sampler.enabled`
-it also records which Salad machines are up, every few minutes, into
-`~/.local/state/arke/fleet-samples.csv`; `scripts/fleet_report.py` turns the two
-files into cost per image.
+Arke appends its log to `~/.local/state/subtexture/logs/arke.log`; at 50 MB the file
+is renamed to `arke.log.1` and a new one begun. The pid is in
+`~/.local/state/subtexture/run/arke.pid`. With `fleet_sampler.enabled` it also records
+which Salad machines are up, every few minutes, into
+`~/.local/state/subtexture/arke/fleet-samples.csv`; `scripts/fleet_report.py` turns
+the log and that file into cost per image.
 
 ## Generation servers that queue their own work (`/gen`)
 
@@ -63,7 +67,8 @@ that exists is read: `$ARKE_CONFIG`, `./arke.yml`,
 every key. Arke never writes its config file.
 
 ```
-GET  /health              Arke liveness, pointing, pool, busy, discovered nodes (never probes the forge)
+GET  /arke/health        Arke's state from memory: version, config file, servers and their last
+                          outcome, gen kinds, two-hour counts (GET /health is the same body)
 GET  /servers             named servers + active + pool + busy + discovered
 POST /servers/active      switch, kept in the state directory
 *    /forge-neo/{path}    the passthrough

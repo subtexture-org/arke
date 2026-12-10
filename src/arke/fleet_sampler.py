@@ -26,7 +26,7 @@ import sys
 import threading
 import time
 
-from . import config, salad
+from . import config, paths, salad
 
 _thread: threading.Thread | None = None
 _guard = threading.Lock()
@@ -39,7 +39,7 @@ def spec() -> dict | None:
 
 
 def samples_path():
-    return config.state_dir() / "fleet-samples.csv"
+    return paths.samples_file()
 
 
 def sample(s: dict) -> list[list]:

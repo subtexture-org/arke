@@ -43,7 +43,7 @@ import threading
 import time as _time
 import urllib.request
 
-from . import config, salad, tailnet
+from . import config, salad, tailnet, telemetry
 from .credentials import basic_auth
 
 _DEFAULT_REFRESH_S = 15.0
@@ -140,6 +140,10 @@ def refresh() -> None:
         if not peer["online"]:
             continue
         ok, err = _healthy(peer["url"], hdrs)
+        if ok:
+            telemetry.note(f"forge/{name}", status=200)
+        else:
+            telemetry.note(f"forge/{name}", error=err or "not ready")
         was = prev.get(name) or {}
         if ok:
             peer["ready"], peer["error"], peer["strikes"] = True, None, 0

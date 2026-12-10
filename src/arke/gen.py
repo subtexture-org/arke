@@ -67,7 +67,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import config, tailnet
+from . import config, tailnet, telemetry
 from .credentials import basic_auth, read_secret
 
 _PROBE_TIMEOUT_S = 6.0
@@ -148,19 +148,25 @@ def _count(doc, field) -> int | None:
     return v if isinstance(v, int) else None
 
 
-def _probe(kind: dict, server: dict) -> dict:
+def _probe(kind: dict, server: dict, key: str | None = None) -> dict:
+    """One probe of one server. `key` ("<kind>/<name>") files the result with
+    arke.telemetry for /arke/health."""
     row = {"url": server["url"], "up": False, "running": None, "pending": None,
            "error": None, "info": server["info"], "checked": time.time()}
     if server.get("from"):
         row["from"] = server["from"]
     if server.get("auth_error"):
         row["error"] = server["auth_error"]
+        if key:
+            telemetry.note(key, error=row["error"])
         return row
     try:
         req = urllib.request.Request(server["url"] + str(kind["probe_path"]), headers=server["auth"])
         with urllib.request.urlopen(req, timeout=_PROBE_TIMEOUT_S) as r:
             body = r.read()
         row["up"] = True
+        if key:
+            telemetry.note(key, status=r.status)
         fields = kind.get("queue_fields") or {}
         if fields:
             doc = json.loads(body)
@@ -168,6 +174,12 @@ def _probe(kind: dict, server: dict) -> dict:
             row["pending"] = _count(doc, fields.get("pending"))
     except Exception as e:                            # noqa: BLE001
         row["error"] = f"{type(e).__name__}: {e}"[:160]
+        if key and not row["up"]:
+            code = getattr(e, "code", None)           # an HTTP error status is an answer
+            if isinstance(code, int):
+                telemetry.note(key, status=code)
+            else:
+                telemetry.note(key, error=row["error"])
     return row
 
 
@@ -186,7 +198,7 @@ def refresh() -> None:
     new: dict[str, dict[str, dict]] = {}
     for kname, kind in ks.items():
         servers = _expand(kind, status)
-        rows = {n: _probe(kind, s) for n, s in servers.items()}
+        rows = {n: _probe(kind, s, f"{kname}/{n}") for n, s in servers.items()}
         for n, s in servers.items():
             rows[n]["_auth"] = s["auth"]
         new[str(kname)] = rows
@@ -263,6 +275,8 @@ def forward(kind: str, name: str, row: dict, path: str, *, method: str, body: by
     except Exception as e:                            # noqa: BLE001
         print(f"arke-gen {kind}/{name} {method} {path} FAIL:{type(e).__name__} "
               f"{time.time() - t0:.2f}s {url}", file=sys.stderr)
+        telemetry.record_forward(kind, method, None, (time.time() - t0) * 1000)
+        telemetry.note(f"{kind}/{name}", error=f"{type(e).__name__}: {e}")
         with _guard:
             live = (_table.get(kind) or {}).get(name)
             if live is not None:
@@ -270,6 +284,8 @@ def forward(kind: str, name: str, row: dict, path: str, *, method: str, body: by
         raise Unreachable(f"{type(e).__name__}: {e}") from e
     print(f"arke-gen {kind}/{name} {method} {path} HTTP{status} {time.time() - t0:.2f}s "
           f"{len(payload)}B", file=sys.stderr)
+    telemetry.record_forward(kind, method, status, (time.time() - t0) * 1000)
+    telemetry.note(f"{kind}/{name}", status=status)
     out = {h: hdrs[h] for h in RELAY_HEADERS if hdrs.get(h)}
     return status, payload, out
 

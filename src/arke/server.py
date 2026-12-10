@@ -30,29 +30,33 @@ WHAT ARKE STILL IS NOT: no queueing, no recipe engine, no payload inspection —
 dispatch decision reads only the PATH, never the body. The /options family-defaults
 fill stays in Iris (the sole caller).
 
-Startup: `arke start` — the single entry point, no other options or switches.
+Starting and stopping: see arke.cli (`arke daemon run|start|stop|restart|status`).
 """
 from __future__ import annotations
 
 import contextlib
 import json
+import os
 import sys
+import time
 
 from fastapi import FastAPI, Request, Response
 from fastapi.concurrency import run_in_threadpool
 
-from . import config, relay
+from . import __version__, config, relay, telemetry
 
 
 @contextlib.asynccontextmanager
 async def _lifespan(_app: FastAPI):
     """Start the background threads (all daemon threads; each idles when its config
     block is absent): tailnet discovery, the fleet sampler, the generation-server
-    probe. None of them is on the render path."""
+    probe, the render-server health poller. None of them is on the render path."""
     from . import discovery, fleet_sampler, gen
+    telemetry.started_at = time.time()
     discovery.start()
     fleet_sampler.start()
     gen.start()
+    telemetry.start()
     yield
 
 
@@ -127,20 +131,84 @@ def _discovered() -> dict:
     return discovery.snapshot()
 
 
+def auth_mode() -> str:
+    """Arke has no token check yet: every caller is allowed, which is what the
+    stack calls permissive."""
+    return "permissive"
+
+
+def _render_servers() -> tuple[list[dict], dict]:
+    """(per-server last outcome, the upstreamLastAnswer entries) for every render
+    server Arke knows: the static ones and every discovered machine."""
+    from . import discovery
+    known = dict(config.get("render_servers", default={}) or {})
+    for name, peer in discovery.snapshot()["peers"].items():
+        known.setdefault(name, peer["url"])
+    rows, cached = [], {}
+    for name, url in known.items():
+        key = f"forge/{name}"
+        rows.append({"name": name, "url": url} | telemetry.outcome(key))
+        cached[key] = telemetry.cached_status(key)
+    return rows, cached
+
+
+def _gen_summary() -> tuple[dict, dict]:
+    """(per-kind summary, the upstreamLastAnswer entries) from the gen probe table."""
+    from . import gen
+    kinds, cached = {}, {}
+    for kind, k in gen.snapshot()["kinds"].items():
+        kinds[kind] = {"available": k["available"], "forward": k["forward"],
+                       "servers": len(k["servers"]),
+                       "up": sum(1 for s in k["servers"].values() if s["up"])}
+        for name in k["servers"]:
+            cached[f"{kind}/{name}"] = telemetry.cached_status(f"{kind}/{name}")
+    return kinds, cached
+
+
+@app.get("/arke/health")
 @app.get("/health")
 def health() -> dict:
-    """Arke's own liveness + current pointing. Local state only — never touches the
-    forge (a health check that probes upstream turns monitoring into traffic)."""
+    """Arke's own state, from memory only: no request is made to any other machine
+    to answer this (a health check that probes upstream turns monitoring into
+    traffic). What it says about upstream servers was learned by the background
+    threads and by the calls Arke forwarded; see arke.telemetry.
+
+    `ok` says this process is serving. Whether any render server answers is
+    `anyReachable`."""
+    from . import gen
+    render_rows, render_cached = _render_servers()
+    gen_kinds, gen_cached = _gen_summary()
+    source = config.source()
+    render_configured = bool(render_rows) or _discovery_configured()
     return {
         "ok": True,
         "service": "arke",
+        "version": __version__,
+        "port": config.port(),
+        "pid": os.getpid(),
+        "startedAt": telemetry.iso(telemetry.started_at),
+        "uptimeSeconds": round(time.time() - telemetry.started_at, 1),
+        "authMode": auth_mode(),
+        "configFile": str(source) if source else None,
+        "configuredCapabilities": (["forge"] if render_configured else []) + sorted(gen.kinds()),
         "active": relay.active_name(),
         "active_url": relay.servers().get(relay.active_name()),
         "servers": sorted(relay.servers()),
         "pool": relay.pool_names(),
         "busy": relay.pool_busy(),
         "discovered": _discovered(),
+        "renderServers": render_rows,
+        "anyReachable": any(r["reachable"] for r in render_rows),
+        "gen": gen_kinds,
+        "upstreamLastAnswer": render_cached | gen_cached,
+        "lastUpstreamAnswerAt": telemetry.last_good_answer(),
+        "last2h": telemetry.last2h.snapshot(),
     }
+
+
+def _discovery_configured() -> bool:
+    from . import discovery
+    return discovery.spec() is not None
 
 
 @app.get("/servers")
@@ -314,120 +382,3 @@ async def forge_neo(path: str, request: Request) -> Response:
         if backend is not None:
             relay.release_render_backend(backend)
     return Response(payload, status_code=status, media_type=ctype)
-
-
-class _Tee:
-    """Write to the console and to the log file, flushing each write."""
-
-    def __init__(self, stream, log) -> None:
-        self._stream, self._log = stream, log
-
-    def write(self, text: str) -> int:
-        self._stream.write(text)
-        self._log.write(text)
-        self._log.flush()
-        return len(text)
-
-    def flush(self) -> None:
-        self._stream.flush()
-        self._log.flush()
-
-    def isatty(self) -> bool:
-        return False
-
-
-def log_path():
-    return config.state_dir() / "arke.log"
-
-
-def _serve() -> None:
-    import datetime
-    import os
-    import uvicorn
-    # Arke keeps its own log, appended and never truncated: scripts/fleet_report.py
-    # reads the arke-req lines back over weeks.
-    path = log_path()
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        log = open(path, "a", buffering=1)
-        if sys.stderr.isatty():
-            sys.stdout = _Tee(sys.stdout, log)
-            sys.stderr = _Tee(sys.stderr, log)
-        else:
-            # Started by Iris or under nohup: the log is the only place it goes, so
-            # whatever captured the console does not grow a second copy.
-            sys.stdout = sys.stderr = log
-        print(f"=== arke start {datetime.datetime.now(datetime.timezone.utc).isoformat()} "
-              f"pid {os.getpid()} → {path}", file=sys.stderr)
-    except OSError as e:
-        print(f"arke: WARNING, cannot open log {path} ({e}); console only", file=sys.stderr)
-    bind = config.get("server", "bind", default="127.0.0.1")
-    port = config.port()
-    print(f"arke: config {config.source() or 'packaged defaults only'}", file=sys.stderr)
-    if relay.active_name():
-        print(f"arke: fronting {relay.active_name()!r} "
-              f"({relay.servers().get(relay.active_name())}) on {bind}:{port}", file=sys.stderr)
-    else:
-        print(f"arke: no active render server; listening on {bind}:{port}. "
-              f"Configure one in {config.config_file()}", file=sys.stderr)
-    uvicorn.run(app, host=bind, port=port, log_level="warning")
-
-
-def _stop() -> bool:
-    """End the Arke listening on server.port and wait for the PROCESS to exit, not the
-    port: uvicorn drops its listener the moment SIGTERM lands and keeps the process
-    alive until in-flight renders finish. 150 s to drain, then SIGKILL."""
-    import os
-    import signal
-    import subprocess
-    import time
-    port = config.port()
-    out = subprocess.run(["lsof", f"-tiTCP:{port}", "-sTCP:LISTEN"],
-                         capture_output=True, text=True).stdout.split()
-    if not out:
-        print(f"arke: nothing listening on :{port}")
-        return True
-    pid = int(out[0])
-    print(f"arke: stopping pid {pid} on :{port}...")
-
-    def alive() -> bool:
-        try:
-            os.kill(pid, 0)
-            return True
-        except ProcessLookupError:
-            return False
-
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return True
-    for waited in range(150):
-        if not alive():
-            print(f"arke: pid {pid} exited after {waited}s")
-            return True
-        time.sleep(1)
-    print(f"arke: pid {pid} still draining after 150s, SIGKILL", file=sys.stderr)
-    try:
-        os.kill(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        return True
-    for _ in range(20):
-        if not alive():
-            return True
-        time.sleep(0.5)
-    print(f"arke: ERROR, pid {pid} survived SIGKILL", file=sys.stderr)
-    return False
-
-
-def main() -> None:
-    """`arke start` serves in the foreground; `arke stop` ends the running Arke
-    completely. Nothing else (goodlux, 2026-11-19: every service starts with
-    `{name} start` and stops with `{name} stop`)."""
-    args = sys.argv[1:]
-    if args == ["start"]:
-        _serve()
-    elif args == ["stop"]:
-        raise SystemExit(0 if _stop() else 1)
-    else:
-        print("usage: arke start | stop", file=sys.stderr)
-        raise SystemExit(2)

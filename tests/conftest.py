@@ -5,7 +5,7 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def _isolated_dirs(tmp_path_factory, monkeypatch):
-    from arke import config, relay
+    from arke import config, relay, telemetry
     root = tmp_path_factory.mktemp("arke")
     (root / "cwd").mkdir()
     monkeypatch.chdir(root / "cwd")
@@ -21,6 +21,9 @@ def _isolated_dirs(tmp_path_factory, monkeypatch):
     if config._cache is None:
         config.load(force=True)
     relay._active, relay._active_loaded = None, False
+    telemetry.reset()
+    # No background probing of render servers from a test; tests call poll_once().
+    monkeypatch.setattr(telemetry, "start", lambda: None)
     yield
     config._cache, config._source = held
     relay._active, relay._active_loaded = None, False

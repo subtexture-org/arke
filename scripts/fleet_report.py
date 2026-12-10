@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Cost per image per Salad group, from two sources and nothing else:
-  ~/.local/state/arke/fleet-samples.csv   (5-min samples: which machine was in which group, in what state)
-  ~/.local/state/arke/arke.log            (arke-req lines: node, status, seconds, images=N px=WxH)
+  <state>/subtexture/arke/fleet-samples.csv   (5-min samples: which machine was in which group, in what state)
+  <state>/subtexture/logs/arke.log[.1]        (arke-req lines: node, status, seconds, images=N px=WxH)
+<state> is $XDG_STATE_HOME or ~/.local/state.
 
     scripts/fleet_report.py [--since 2026-09-07T00:00:00Z] [--until ...]
 
@@ -14,11 +15,19 @@ nearest preceding arke-reshape line for the same node, else as 1."""
 import csv, re, sys, time
 from collections import defaultdict
 
-from arke import config, fleet_sampler, salad
-from arke.server import log_path
+from arke import config, paths, salad
 
-SAMPLES = str(fleet_sampler.samples_path())
-LOG = str(log_path())
+SAMPLES = str(paths.samples_file())
+
+
+def log_lines():
+    """Every line of Arke's log, oldest first: the rotated file, then the current one."""
+    for path in (paths.rotated_log_file(), paths.log_file()):
+        if path.exists():
+            with open(path, errors="replace") as f:
+                yield from f
+
+
 # Organization, project and key file are the fleet sampler's, from Arke's config.
 _spec = config.get("fleet_sampler", default=None) or {}
 _missing = [k for k in ("org", "project", "api_key_file") if not _spec.get(k)]
@@ -67,24 +76,23 @@ req_re = re.compile(r"^arke-req (\S+) POST sdapi/v1/(txt2img|img2img) \[forge-([
 reshape_re = re.compile(r"^arke-reshape (\d+) images .* on forge-([0-9a-f]{8})")
 last_reshape = {}
 stats = defaultdict(lambda: {"requests": 0, "ok": 0, "seconds": 0.0, "images": 0})
-with open(LOG, errors="replace") as f:
-    for line in f:
-        m = reshape_re.match(line)
-        if m:
-            last_reshape[m.group(2)] = int(m.group(1)); continue
-        m = req_re.match(line)
-        if not m:
-            continue
-        ts, _, mid, outcome, secs, imgs, w, h = m.groups()
-        if not (since <= ts < until):
-            continue
-        g = machine_group.get(mid)
-        if g is None:
-            continue                                   # a machine the samples never saw
-        n = int(imgs) if imgs else last_reshape.pop(mid, 1)
-        s = stats[g]; s["requests"] += 1; s["seconds"] += float(secs)
-        if outcome == "HTTP200":
-            s["ok"] += 1; s["images"] += n
+for line in log_lines():
+    m = reshape_re.match(line)
+    if m:
+        last_reshape[m.group(2)] = int(m.group(1)); continue
+    m = req_re.match(line)
+    if not m:
+        continue
+    ts, _, mid, outcome, secs, imgs, w, h = m.groups()
+    if not (since <= ts < until):
+        continue
+    g = machine_group.get(mid)
+    if g is None:
+        continue                                   # a machine the samples never saw
+    n = int(imgs) if imgs else last_reshape.pop(mid, 1)
+    s = stats[g]; s["requests"] += 1; s["seconds"] += float(secs)
+    if outcome == "HTTP200":
+        s["ok"] += 1; s["images"] += n
 
 print(f"window {first_ts} .. {last_ts} (UTC)")
 print(f"{'group':18} {'pri':6} {'$/h':>6} {'run h':>7} {'pull h':>7} {'pull%':>6} {'$':>7} {'reqs':>5} {'imgs':>6} {'img/run-h':>9} {'$/img':>7}")
@@ -104,14 +112,13 @@ print("run h = machine-hours in state running+ready; pull h = downloading/creati
 # this catches the minutes a swapping host loses around it. Flagged over twice its class median.
 per = defaultdict(list)
 rx1 = re.compile(r"^arke-req (\S+) POST sdapi/v1/txt2img \[(\S+?)\] HTTP200 ([\d.]+)s images=(\d+) px=1536x1536")
-with open(LOG, errors="replace") as f:
-    for line in f:
-        m = rx1.match(line)
-        if not m or not (since <= m.group(1) < until):
-            continue
-        n = int(m.group(4))
-        if n in (1, 2, 4):
-            per[m.group(2)[:14]].append(float(m.group(3)) / n)          # wall seconds per image
+for line in log_lines():
+    m = rx1.match(line)
+    if not m or not (since <= m.group(1) < until):
+        continue
+    n = int(m.group(4))
+    if n in (1, 2, 4):
+        per[m.group(2)[:14]].append(float(m.group(3)) / n)          # wall seconds per image
 if per:
     # compare within a card class (group name up to the first '-v' suffix), never across
     def cls(mach):

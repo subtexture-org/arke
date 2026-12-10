@@ -126,7 +126,7 @@ def test_example_config_parses_and_uses_only_placeholders():
                      for line in text.splitlines())
     doc = tomllib.loads(live)
     assert {"active", "tailscale_bin", "server", "render_servers", "render_pool",
-            "render_server_headers", "render_server_limits", "timeouts", "render_discovery",
+            "render_server_headers", "render_server_limits", "timeouts", "health", "render_discovery",
             "fleet_sampler", "gen"} <= set(doc)
     for host in re.findall(r"https?://([^:/\"]+)", text):
         assert host.endswith(".example") or host.startswith("192.0.2."), host
