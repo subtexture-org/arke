@@ -34,46 +34,29 @@ Startup: `arke start` — the single entry point, no other options or switches.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import sys
 
 from fastapi import FastAPI, Request, Response
 from fastapi.concurrency import run_in_threadpool
 
-from . import capacity, config, relay
-
-app = FastAPI(title="arke", docs_url=None, redoc_url=None)
+from . import config, relay
 
 
-@app.on_event("startup")
-def _start_capacity_probes() -> None:
-    """Begin asking the providers how many machines are really behind their shared
-    doors. Background thread, never on the render path — see arke.capacity."""
-    capacity.start()
-
-
-@app.on_event("startup")
-def _start_discovery() -> None:
-    """Find tagged forge nodes on the tailnet — arke.discovery. Background thread,
-    never on the render path; idles when render_discovery is unconfigured."""
-    from . import discovery
+@contextlib.asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    """Start the background threads (all daemon threads; each idles when its config
+    block is absent): tailnet discovery, the fleet sampler, the generation-server
+    probe. None of them is on the render path."""
+    from . import discovery, fleet_sampler, gen
     discovery.start()
-
-
-@app.on_event("startup")
-def _start_fleet_sampler() -> None:
-    """Record which Salad machines are up, every few minutes — arke.fleet_sampler.
-    Background thread; idles unless fleet_sampler.enabled."""
-    from . import fleet_sampler
     fleet_sampler.start()
-
-
-@app.on_event("startup")
-def _start_gen() -> None:
-    """Watch the generation servers of each configured kind — arke.gen. Background
-    thread; idles when `gen.kinds` is empty."""
-    from . import gen
     gen.start()
+    yield
+
+
+app = FastAPI(title="arke", docs_url=None, redoc_url=None, lifespan=_lifespan)
 
 
 def _gen_refusal(status: int, error: str, **extra) -> Response:
@@ -147,9 +130,7 @@ def _discovered() -> dict:
 @app.get("/health")
 def health() -> dict:
     """Arke's own liveness + current pointing. Local state only — never touches the
-    forge (a health check that probes upstream turns monitoring into traffic).
-    `capacity` is the exception that proves it: those readings come from a provider
-    CONTROL PLANE on its own schedule, so reporting them costs no forge traffic."""
+    forge (a health check that probes upstream turns monitoring into traffic)."""
     return {
         "ok": True,
         "service": "arke",
@@ -158,9 +139,7 @@ def health() -> dict:
         "servers": sorted(relay.servers()),
         "pool": relay.pool_names(),
         "busy": relay.pool_busy(),
-        "capacity": capacity.snapshot(),
         "discovered": _discovered(),
-        "capacity_by_class": relay.pool_by_cap(),
     }
 
 
@@ -168,7 +147,7 @@ def health() -> dict:
 def list_servers() -> dict:
     return {"active": relay.active_name(), "servers": relay.servers(),
             "pool": relay.pool_names(), "busy": relay.pool_busy(),
-            "capacity": capacity.snapshot(), "discovered": _discovered()}
+            "discovered": _discovered()}
 
 
 @app.post("/servers/active")

@@ -39,7 +39,7 @@ persist in the container log.
 4. Build + push in one step (creds via env for the single invocation):
    ```
    DOCKERHUB_USER=<user> DOCKERHUB_TOKEN=<token> \
-   IMAGE_TAG=<user>/<repo>:v2-f27709a4 ./build-pod.sh
+   IMAGE_TAG=<user>/<repo>:v2-f27709a4 DF=Dockerfile ./build-pod-kaniko.sh
    ```
 5. Terminate the pod. Nothing persists except the pushed image.
 
@@ -135,8 +135,6 @@ disk — Docker.raw grew to 104 GB — and the retry pulled at 2.8 MB/s):
    The script fetches crane + the kaniko executor, writes a one-shot docker
    config, builds with the OOM-safe flags, pushes, and deletes the credential.
 4. Terminate the pod.
-
-`build-pod.sh` (buildah) is kept as history only — buildah cannot run on RunPod.
 
 ## Image lineage after v2.2
 
