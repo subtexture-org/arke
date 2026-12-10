@@ -1,0 +1,138 @@
+# Arke configuration, every key with a placeholder value.
+#
+# Copy to ~/.config/subtexture/arke/config.toml and remove the leading "#" from the
+# lines you need. Lines that begin "# " (hash, space) are explanation; lines that
+# begin "#" directly are settings. Everything is optional: with no file at all Arke
+# listens on 127.0.0.1:1216, answers /arke/health, and refuses renders with
+# 503 reason "unconfigured".
+#
+# Arke looks for its config in this order and reads the first file that exists:
+#   $ARKE_CONFIG, ./arke.yml, $SUBTEXTURE_CONFIG_DIR/arke/config.toml,
+#   ~/.config/subtexture/arke/config.toml, ~/.config/arke/config.toml,
+#   ~/.config/arke/arke.yml (the older YAML form, same keys).
+# Arke never writes this file.
+
+# The render server that non-pooled requests go to. POST /servers/active changes it
+# at run time; that choice is kept in the state directory and holds until this line
+# is edited.
+#active = "gpu-box"
+
+# The tailscale command, for render_discovery and gen servers found on a tailnet.
+# Default: "tailscale" on PATH.
+#tailscale_bin = "/usr/local/bin/tailscale"
+
+#[server]
+# Arke has no login of its own in permissive mode: keep it on the loopback address
+# unless the stack's auth_mode is "enforced".
+#bind = "127.0.0.1"
+# Unset, the port is `[ports] arke` in ~/.config/subtexture/config.toml, else 1216.
+#port = 1216
+
+# Render servers by name: each value is the root URL of a server speaking the
+# Stable Diffusion web UI API (/sdapi/v1/...).
+#[render_servers]
+#gpu-box = "http://gpu-box.example:7860"
+#second-box = "http://192.0.2.10:7860"
+
+# The pool: the servers txt2img and img2img jobs are spread across, one job per
+# server at a time. Without it every job goes to `active`.
+#[render_pool]
+#enabled = ["gpu-box", "second-box"]
+# best_fit: the server with the smallest max_batch that fits the job goes first.
+# fastest:  speed_rank order (lower first), then the smaller max_batch.
+# pool:     the order of `enabled`.
+#order = "best_fit"
+# false: a job too big for every free server is refused (503 reason "oversize")
+# instead of being restaged as several passes on the biggest free one.
+#reshape = true
+
+# For order = "fastest": rank by server name or by tailnet tag.
+#[render_pool.speed_rank]
+#gpu-box = 1
+#"tag:render-small" = 2
+
+# Extra request headers sent to one named server and to no other.
+#[render_server_headers.second-box]
+#X-Example-Header = "value"
+
+# The most images (batch_size x n_iter) one request may ask of a server.
+#[render_server_limits.second-box]
+#max_batch = 2
+
+#[timeouts]
+# Seconds a GET may take. POST, PUT and DELETE have no timeout: a render waits its
+# turn on the server for as long as that takes.
+#read_s = 15
+
+# Render servers that join a tailnet carrying a tag. Arke asks the local tailscale
+# daemon who is online with the tag and admits each machine, under its own hostname,
+# once its /healthz answers 200. Off unless this table is present.
+#[render_discovery.tailscale]
+#tag = "tag:render"
+#port = 8000
+# user:password, sent to discovered machines as HTTP Basic.
+#api_auth = "user:password"
+# false: discovered machines are addressable by name but not part of the pool.
+#pool = true
+#max_batch = 3
+#refresh_seconds = 15
+
+# Extra headers sent to every discovered machine.
+#[render_discovery.tailscale.headers]
+#X-Example-Header = "value"
+
+# The first entry matching one of a machine's tags wins over max_batch.
+#[render_discovery.tailscale.max_batch_by_tag]
+#"tag:render-small" = 2
+
+# Only for machines rented from SaladCloud that all advertise the same tag set: ask
+# Salad which container group each machine is in and keep only that group's tag.
+#[render_discovery.tailscale.salad_groups]
+#org = "example-org"
+#project = "example-project"
+#api_key_file = "salad-api-key"
+#refresh_seconds = 60
+
+# Salad container group name -> the tag it stands for.
+#[render_discovery.tailscale.salad_groups.tags]
+#small-group = "tag:render-small"
+
+# Record which SaladCloud machines are up, every few minutes, into
+# fleet-samples.csv in Arke's state directory. scripts/fleet_report.py reads it.
+#[fleet_sampler]
+#enabled = true
+#org = "example-org"
+#project = "example-project"
+#api_key_file = "salad-api-key"
+#interval_seconds = 300
+
+# Generation servers that queue their own work (video, for one), behind /gen.
+# src/arke/gen.py describes the routes.
+#[gen]
+#probe_seconds = 15
+# The longest one forwarded call may take.
+#forward_timeout_s = 300
+
+# One table per kind. `api` is told to callers; Arke does not act on it.
+#[gen.kinds.video]
+#api = "comfyui"
+# GET; any 200 means the server is up.
+#probe_path = "/queue"
+# Where the probe's JSON holds the queue (a list or a number), to pick the least busy.
+#queue_fields = { running = "queue_running", pending = "queue_pending" }
+# false: list the servers only; /gen/video/pick and /on answer 404 and name send_to.
+#forward = true
+#send_to = "/forge-neo"
+
+#[gen.kinds.video.servers.gpu-box]
+#url = "http://gpu-box.example:8188"
+# Relayed to callers as written.
+#info = { max_seconds = 15 }
+
+# Every online tailnet machine whose hostname starts with the prefix (or that
+# carries `tag`); each is listed under its own hostname.
+#[gen.kinds.video.servers.rented]
+#tailscale = { hostname_prefix = "video-", port = 8000 }
+# A file holding user:password, sent as HTTP Basic.
+#auth_file = "video-api-auth"
+#info = { paid = true }

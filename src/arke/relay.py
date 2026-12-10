@@ -11,7 +11,7 @@ originates a status ONLY when there is no upstream response at all
 (unreachable / refused / crashed) → UpstreamUnavailable → the route layer's 503.
 
 SWITCHING lives here too: active_url() is the ONE resolution point for "which
-render server." POST /servers/active changes it (persisted); nothing else in the
+render server." POST /servers/active changes it (kept in the state directory); nothing else in the
 system ever names a forge host.
 
 THE POOL (v0.2, 2026-08-26): with a second render box live, backend selection —
@@ -30,13 +30,14 @@ import json
 
 import datetime as _dt
 import http.client as _http_client
+import os
 import sys
 import threading
 import time as _time
 import urllib.error
 import urllib.request
 
-from . import config
+from . import config, paths
 
 _TRANSIENT = (urllib.error.URLError, TimeoutError,
               _http_client.RemoteDisconnected, _http_client.IncompleteRead,
@@ -57,8 +58,60 @@ def servers() -> dict[str, str]:
     return {**discovery.servers(), **(config.get("render_servers", default={}) or {})}
 
 
+# The active server chosen at run time. It is kept in the state directory, never in
+# the user's config file: `active` in config is the initial value, and
+# POST /servers/active writes active.json beside it in state.
+_active: str | None = None
+_active_loaded = False
+
+
+def _config_active() -> str:
+    return str(config.get("active", default="") or "")
+
+
+def _stored_active() -> str | None:
+    """The choice in active.json, or None when there is none or it no longer applies.
+    The file records which config `active` it replaced; once the user edits `active`
+    in config, the config is the newer word and the stored choice is ignored."""
+    path = paths.active_file()
+    try:
+        doc = json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        print(f"arke: WARNING, ignoring unreadable {path} ({type(e).__name__}: {e})",
+              file=sys.stderr)
+        return None
+    if not isinstance(doc, dict) or not doc.get("active"):
+        return None
+    if doc.get("configActive") != _config_active():
+        return None
+    return str(doc["active"])
+
+
 def active_name() -> str:
-    return str(config.get("active", default="clxbox"))
+    """The active render server's name; "" when none is configured or chosen."""
+    global _active, _active_loaded
+    if not _active_loaded:
+        _active, _active_loaded = _stored_active(), True
+    return _active or _config_active()
+
+
+def unconfigured(*, needs_active: bool) -> str | None:
+    """Why no render can be attempted at all, or None when one can. `needs_active` is
+    true for every request except a pool-dispatched GPU job. Distinct from "busy" and
+    "backend_down": nothing is wrong with a server, there is none to ask."""
+    from . import discovery
+    where = config.config_file()
+    if not (config.get("render_servers") or discovery.spec()):
+        return f"no render server is configured: add one under render_servers in {where}"
+    if needs_active and not active_name():
+        return (f"no active render server: set `active` in {where} "
+                f"or POST /servers/active")
+    if not needs_active and not pool_names() and not discovery.spec():
+        return (f"no render server is in the pool: set `active` or "
+                f"render_pool.enabled in {where}")
+    return None
 
 
 def server_url(name: str) -> str:
@@ -114,7 +167,7 @@ def pool_names() -> list[str]:
         # Discovered nodes join AFTER the static pool: the operator's boxes keep
         # first refusal, the fleet takes the overflow. Each is one honest name.
         names += [n for n in discovery.servers() if n not in names]
-    return names or [active_name()]
+    return names or ([active_name()] if active_name() else [])
 
 
 def pool_busy() -> dict[str, bool]:
@@ -289,20 +342,55 @@ def acquire_reshaped(images: int) -> tuple[str, int, int] | None:
     return None
 
 
+def job_shape(body: bytes | None) -> dict | None:
+    """The size of a txt2img/img2img job, read from its JSON body:
+    {images, batch_size, n_iter, steps, width, height}, where images is
+    batch_size × n_iter. None when the body is not a JSON object or a field is not a
+    number; such a job is unsized, and an unsized job never lands on a capped server.
+    The one body parser: dispatch and the request log both use it."""
+    try:
+        d = json.loads(body or b"{}")
+        if not isinstance(d, dict):
+            return None
+        batch_size = int(d.get("batch_size", 1) or 1)
+        n_iter = int(d.get("n_iter", 1) or 1)
+        return {"images": batch_size * n_iter, "batch_size": batch_size, "n_iter": n_iter,
+                "steps": int(d.get("steps", 0) or 0),
+                "width": int(d.get("width", 0) or 0), "height": int(d.get("height", 0) or 0)}
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 def release_render_backend(name: str) -> None:
     _lock_for(name).release()
 
 
-def switch(name: str) -> str:
-    """Point Arke at a different named render server, persisted across restarts.
-    Raises KeyError if the name isn't configured — you can only switch to a server
-    Arke knows about."""
+def switch(name: str) -> bool:
+    """Point Arke at a different named render server and record the choice in the
+    state directory so it survives a restart. Raises KeyError if the name isn't a
+    server Arke knows. Returns whether the choice was written; if the state file
+    cannot be written the switch still takes effect for this process."""
+    global _active, _active_loaded
     if name not in servers():
         raise KeyError(name)
-    config.persist("active", name)
+    _active, _active_loaded = name, True
+    path = paths.active_file()
+    doc = {"active": name, "configActive": _config_active(),
+           "setAt": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")}
+    written = True
+    try:
+        # Atomic: a crash leaves either the old file or the new one, never half of one.
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(doc) + "\n")
+        os.replace(tmp, path)
+    except OSError as e:
+        written = False
+        print(f"arke: WARNING, could not record the active server in {path} "
+              f"({type(e).__name__}: {e}); it holds until restart", file=sys.stderr)
     print(f"arke-switch: active render server → {name!r} ({active_url()})",
           file=sys.stderr)
-    return name
+    return written
 
 
 def relay(upstream_path: str, *, method: str = "GET", body: bytes | None = None,
@@ -330,13 +418,10 @@ def relay(upstream_path: str, *, method: str = "GET", body: bytes | None = None,
     # instance samples in ~/.config/arke/fleet-samples.csv).
     shape = ""
     if method == "POST" and body and upstream_path.strip("/").endswith(("txt2img", "img2img")):
-        try:
-            j = json.loads(body)
-            n = int(j.get("batch_size", 1) or 1) * int(j.get("n_iter", 1) or 1)
-            shape = (f" images={n} batch={int(j.get('batch_size', 1) or 1)} steps={int(j.get('steps', 0) or 0)}"
-                     f" px={int(j.get('width', 0) or 0)}x{int(j.get('height', 0) or 0)}")
-        except (ValueError, TypeError, AttributeError):
-            shape = ""
+        j = job_shape(body)
+        if j is not None:
+            shape = (f" images={j['images']} batch={j['batch_size']} steps={j['steps']}"
+                     f" px={j['width']}x{j['height']}")
 
     def _log(outcome: str, elapsed: float):
         ts = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="milliseconds")

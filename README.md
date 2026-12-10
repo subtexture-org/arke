@@ -13,7 +13,8 @@ Iris sees; Arke paints.
   method, query string, body, status code, response body, all untouched. Other than the
   `forge-neo/` prefix, the sdapi is matched exactly.
 - **Switching**: named render servers (`clxbox` / `crunch` / `chora`) in config;
-  `POST /servers/active {"name": "crunch"}` repoints everything, persisted.
+  `POST /servers/active {"name": "crunch"}` repoints everything; the choice is kept in
+  `~/.local/state/subtexture/arke/active.json`.
 - **Perimeter**: only Iris calls Arke (bound to 127.0.0.1); Arke is the only thing that
   talks to the forges. Internal subtexture callers go through Iris.
 
@@ -51,16 +52,19 @@ files into cost per image.
 Video clips, and any later model whose jobs are slow and queued, are served through
 `/gen/{kind}/pick/...` and `/gen/{kind}/on/{server}/...`: Arke keeps a table of which
 servers answer, picks one, and forwards requests unread and unchanged. A new model is
-a `gen.kinds` block in `arke.yml`. The contract and an example are at the top of
+a `gen.kinds` table in the config file. The contract and an example are at the top of
 `src/arke/gen.py`; the caller's view is `iris/docs/2026_11_20_GEN_ROUTES.md`.
 Tests: `.venv/bin/python -m unittest tests.test_gen`.
 
-Config: packaged defaults + deep-merged override at `$ARKE_CONFIG` → `./arke.yml` →
-`~/.config/arke/arke.yml`.
+Config: packaged defaults with the user's file laid over them. The first of these
+that exists is read: `$ARKE_CONFIG`, `./arke.yml`,
+`$SUBTEXTURE_CONFIG_DIR/arke/config.toml`, `~/.config/subtexture/arke/config.toml`,
+`~/.config/arke/config.toml`, `~/.config/arke/arke.yml`. `config.example.toml` lists
+every key. Arke never writes its config file.
 
 ```
 GET  /health              Arke liveness, pointing, pool, busy, discovered nodes (never probes the forge)
 GET  /servers             named servers + active + pool + busy + discovered
-POST /servers/active      switch, persisted
+POST /servers/active      switch, kept in the state directory
 *    /forge-neo/{path}    the passthrough
 ```

@@ -38,18 +38,15 @@ wait on discovery — the dispatch path reads a cached dict.
 """
 from __future__ import annotations
 
-import base64
-import json
-import subprocess
 import sys
 import threading
 import time as _time
 import urllib.request
 
-from . import config
+from . import config, salad, tailnet
+from .credentials import basic_auth
 
 _DEFAULT_REFRESH_S = 15.0
-_STATUS_TIMEOUT_S = 10.0
 _HEALTH_TIMEOUT_S = 8.0      # a busy forge answers /internal/ping late; 3s dropped healthy nodes
 _HEALTH_STRIKES = 2          # consecutive misses before a ready node is taken out of the pool
 # A peer set older than this is not evidence about the fleet any more.
@@ -78,49 +75,22 @@ def parse_peers(status: dict, *, tag: str, port: int) -> dict[str, dict]:
     Hostname is the name; it is what the node chose for itself at `tailscale up`
     (forge-<SALAD_MACHINE_ID>), so it is unique and survives an IP change."""
     found: dict[str, dict] = {}
-    for peer in (status.get("Peer") or {}).values():
-        tags = list(peer.get("Tags") or [])
-        if tag not in tags:
+    for peer in tailnet.peers(status):
+        if tag not in peer["tags"]:
             continue
-        ips = [ip for ip in (peer.get("TailscaleIPs") or []) if ":" not in ip]
-        if not ips:
-            continue
-        name = str(peer.get("HostName") or "").strip() \
-            or str(peer.get("DNSName") or "").split(".")[0] or ips[0]
-        # ONE HOSTNAME, TWO PEERS (found live 2026-09-04): a recreated Salad container
-        # joins as a NEW node with the same hostname (DNSName gets a -1/-2 suffix) and
-        # the old, offline entry lingers until Tailscale reaps the ephemeral key.
-        # Dict order put the stale one last, Arke kept its address, every render
-        # went to a ghost. Prefer the online peer; among online ones, the newest
-        # handshake. An offline peer never displaces anything.
-        prev = found.get(name)
-        if prev is not None:
-            new_online = bool(peer.get("Online"))
-            if not new_online:
-                continue
-            if prev["online"] and str(peer.get("LastHandshake") or "") <= prev.get("_hs", ""):
-                continue
-        found[name] = {
-            "url": f"http://{ips[0]}:{port}",
-            "ip": ips[0],
-            "tags": tags,
-            "online": bool(peer.get("Online")),
+        found[peer["host"]] = {
+            "url": f"http://{peer['ipv4']}:{port}",
+            "ip": peer["ipv4"],
+            "tags": list(peer["tags"]),
+            "online": peer["online"],
             "ready": False,
             "error": None,
-            "_hs": str(peer.get("LastHandshake") or ""),
         }
-    for p in found.values():
-        p.pop("_hs", None)
     return found
 
 
 def _status_json(s: dict) -> dict:
-    cmd = [str(s.get("bin") or "tailscale"), "status", "--json"]
-    out = subprocess.run(cmd, capture_output=True, text=True, timeout=_STATUS_TIMEOUT_S)
-    if out.returncode != 0:
-        raise RuntimeError((out.stderr or out.stdout).strip()[:200]
-                           or f"{cmd[0]} exited {out.returncode}")
-    return json.loads(out.stdout)
+    return tailnet.status()
 
 
 def _healthy(url: str, hdrs: dict[str, str]) -> tuple[bool, str | None]:
@@ -216,10 +186,7 @@ def headers() -> dict[str, str]:
     Built here so the secret lives ONCE in arke.yml, in plain user:pass form."""
     s = spec() or {}
     out: dict[str, str] = dict(s.get("headers") or {})
-    creds = s.get("api_auth")
-    if creds:
-        token = base64.b64encode(str(creds).encode()).decode("ascii")
-        out["Authorization"] = f"Basic {token}"
+    out.update(basic_auth(s.get("api_auth")))
     return out
 
 
@@ -277,8 +244,7 @@ def start() -> None:
         if _thread is not None and _thread.is_alive():
             return
         if not spec():
-            print("arke-discovery: no render_discovery configured — static "
-                  "render_servers only", file=sys.stderr)
+            return                      # off unless the user's config turns it on
         _thread = threading.Thread(target=_loop, name="arke-discovery", daemon=True)
         _thread.start()
 
@@ -315,31 +281,12 @@ def _salad_groups_spec() -> dict | None:
     return dict(g) if isinstance(g, dict) and g.get("tags") else None
 
 
-def _salad_api_key(g: dict) -> str | None:
-    import os
-    path = g.get("api_key_file")
-    if not path:
-        return None
-    try:
-        return open(os.path.expanduser(str(path))).read().strip() or None
-    except OSError:
-        return None
-
-
 def _fetch_group_map(g: dict) -> dict[str, str]:
     """{machine_id: class tag} for every listed group, from Salad's instances API."""
-    key = _salad_api_key(g)
-    if not key:
-        raise RuntimeError(f"no Salad API key at {g.get('api_key_file')}")
-    base = (f"https://api.salad.com/api/public/organizations/{g['org']}"
-            f"/projects/{g['project']}/containers")
+    key = salad.read_key(g.get("api_key_file"))
     out: dict[str, str] = {}
     for group, tag in (g.get("tags") or {}).items():
-        req = urllib.request.Request(f"{base}/{group}/instances",
-                                     headers={"Salad-Api-Key": key, "User-Agent": "arke-discovery"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            doc = json.loads(resp.read().decode())
-        for inst in doc.get("instances") or []:
+        for inst in salad.instances(g["org"], g["project"], group, key):
             mid = str(inst.get("machine_id") or "")
             if mid:
                 out[mid] = str(tag)
