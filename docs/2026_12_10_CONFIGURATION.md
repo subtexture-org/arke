@@ -148,6 +148,87 @@ A job's image count is read from the request body only when some pool server has
 server that has a limit. Upscale (`/sdapi/v1/extra-single-image`) always goes to the
 active server, under that server's job lock.
 
+## Worked examples
+
+Each goes in `~/.config/subtexture/arke/config.toml`.
+
+### One local render server
+
+```toml
+active = "local"
+
+[render_servers]
+local = "http://127.0.0.1:7860"
+```
+
+Restart, then check: `arke daemon restart && arke daemon status`. Send requests to
+`http://127.0.0.1:1216/forge-neo/sdapi/v1/txt2img`. A pool is not needed: with none,
+every job goes to the active server, still one at a time.
+
+### Two servers in a pool
+
+```toml
+active = "gpu-box"
+
+[render_servers]
+gpu-box = "http://gpu-box.example:7860"
+second-box = "http://192.0.2.10:7860"
+
+[render_server_auth_files]
+second-box = "second-box-auth"
+
+[render_server_limits.second-box]
+max_batch = 2
+
+[render_pool]
+enabled = ["gpu-box", "second-box"]
+order = "best_fit"
+```
+
+Create `second-box-auth` under the secrets folder first. With these settings, a job
+of at most two images goes to `second-box` when it is free, because it has the
+smaller limit; larger jobs go to `gpu-box`. When both are busy a render request
+gets `503` with `reason: "busy"`, which a caller can retry. `GET /servers` shows
+which servers hold a job.
+
+### A render node found by tailnet tag
+
+Tag the node on your tailnet (for example `tag:render`), and run a proxy on it that
+serves `/healthz` and the sdapi on one port, with the same login for both.
+
+```toml
+[render_discovery.tailscale]
+tag = "tag:render"
+port = 8000
+api_auth_file = "render-node-auth"
+max_batch = 3
+```
+
+Put `user:password` in `~/.config/subtexture/secrets/render-node-auth`. Arke finds
+the node by hostname, admits it when `/healthz` answers 200, and adds it to the
+pool. Check `discovered` in `/arke/health` for each node's `online`, `ready`, `tags`
+and `error`.
+
+### A ComfyUI video server under `/gen`
+
+```toml
+[gen.kinds.video]
+api = "comfyui"
+probe_path = "/queue"
+queue_fields = { running = "queue_running", pending = "queue_pending" }
+
+[gen.kinds.video.servers.gpu-box]
+url = "http://gpu-box.example:8188"
+info = { max_seconds = 15 }
+```
+
+Submit work with `POST /gen/video/pick/prompt`. Arke picks the server with the
+shortest queue and names it in the `X-Arke-Server` response header. Send the rest of
+that job (status polls, fetching the output) to
+`/gen/video/on/<that server>/...`. To use a rented machine instead of a fixed URL,
+replace the server table with
+`tailscale = { hostname_prefix = "video-", port = 8000 }` and `auth_file`.
+
 ## Tailnet discovery
 
 ```toml
@@ -177,44 +258,11 @@ consecutive missed health checks. If `tag` is omitted, Arke looks for `tag:forge
 | `refresh_seconds` | `15` | Seconds between passes (minimum 5). |
 | `headers`, `header_files` | none | Extra headers for every discovered node (literal, and header name to secret file). |
 
+For SaladCloud group tags, see the appendix at the end.
+
 If `tailscale` is missing or fails, Arke keeps the last good set of nodes and
 records the error under `discovered.error`; statically configured servers are
 unaffected. A peer set older than three minutes is treated as empty.
-
-### Salad group tags (optional)
-
-For machines rented from SaladCloud that all join with the same tag set, Arke can ask
-Salad which container group each machine belongs to and keep only that group's tag,
-so `max_batch_by_tag` and `speed_rank` can tell classes apart:
-
-```toml
-[render_discovery.tailscale.salad_groups]
-org = "example-org"
-project = "example-project"
-api_key_file = "salad-api-key"
-refresh_seconds = 60
-
-[render_discovery.tailscale.salad_groups.tags]
-small-group = "tag:render-small"
-```
-
-The machine is matched by its hostname, which must have the form
-`<prefix>-<machine_id>`.
-
-### `[fleet_sampler]` (optional, Salad only)
-
-```toml
-[fleet_sampler]
-enabled = true
-org = "example-org"
-project = "example-project"
-api_key_file = "salad-api-key"
-interval_seconds = 300
-```
-
-Appends rows to `<state>/arke/fleet-samples.csv` recording which Salad machines are
-up. `scripts/fleet_report.py` combines that file and the log into cost per image.
-Off by default.
 
 ## Generation servers: `[gen]`
 
@@ -304,83 +352,41 @@ reports it as `authModeError`. The mode is re-read about every two seconds, so
 changing it needs no restart. Keys and grants are read from the Subtexture identity
 directory (`SUBTEXTURE_IDENTITY_DIR`, else `<config dir>/identity`).
 
-## Worked examples
+## Appendix: SaladCloud options
 
-Each goes in `~/.config/subtexture/arke/config.toml`.
+Both are optional and apply only to machines rented from SaladCloud.
 
-### One local render server
+### Salad group tags (optional)
 
-```toml
-active = "local"
-
-[render_servers]
-local = "http://127.0.0.1:7860"
-```
-
-Restart, then check: `arke daemon restart && arke daemon status`. Send requests to
-`http://127.0.0.1:1216/forge-neo/sdapi/v1/txt2img`. A pool is not needed: with none,
-every job goes to the active server, still one at a time.
-
-### Two servers in a pool
+For machines rented from SaladCloud that all join with the same tag set, Arke can ask
+Salad which container group each machine belongs to and keep only that group's tag,
+so `max_batch_by_tag` and `speed_rank` can tell classes apart:
 
 ```toml
-active = "gpu-box"
+[render_discovery.tailscale.salad_groups]
+org = "example-org"
+project = "example-project"
+api_key_file = "salad-api-key"
+refresh_seconds = 60
 
-[render_servers]
-gpu-box = "http://gpu-box.example:7860"
-second-box = "http://192.0.2.10:7860"
-
-[render_server_auth_files]
-second-box = "second-box-auth"
-
-[render_server_limits.second-box]
-max_batch = 2
-
-[render_pool]
-enabled = ["gpu-box", "second-box"]
-order = "best_fit"
+[render_discovery.tailscale.salad_groups.tags]
+small-group = "tag:render-small"
 ```
 
-Create `second-box-auth` under the secrets folder first. With these settings, a job
-of at most two images goes to `second-box` when it is free, because it has the
-smaller limit; larger jobs go to `gpu-box`. When both are busy a render request
-gets `503` with `reason: "busy"`, which a caller can retry. `GET /servers` shows
-which servers hold a job.
+The machine is matched by its hostname, which must have the form
+`<prefix>-<machine_id>`.
 
-### A render node found by tailnet tag
-
-Tag the node on your tailnet (for example `tag:render`), and run a proxy on it that
-serves `/healthz` and the sdapi on one port, with the same login for both.
+### `[fleet_sampler]` (optional, Salad only)
 
 ```toml
-[render_discovery.tailscale]
-tag = "tag:render"
-port = 8000
-api_auth_file = "render-node-auth"
-max_batch = 3
+[fleet_sampler]
+enabled = true
+org = "example-org"
+project = "example-project"
+api_key_file = "salad-api-key"
+interval_seconds = 300
 ```
 
-Put `user:password` in `~/.config/subtexture/secrets/render-node-auth`. Arke finds
-the node by hostname, admits it when `/healthz` answers 200, and adds it to the
-pool. Check `discovered` in `/arke/health` for each node's `online`, `ready`, `tags`
-and `error`.
-
-### A ComfyUI video server under `/gen`
-
-```toml
-[gen.kinds.video]
-api = "comfyui"
-probe_path = "/queue"
-queue_fields = { running = "queue_running", pending = "queue_pending" }
-
-[gen.kinds.video.servers.gpu-box]
-url = "http://gpu-box.example:8188"
-info = { max_seconds = 15 }
-```
-
-Submit work with `POST /gen/video/pick/prompt`. Arke picks the server with the
-shortest queue and names it in the `X-Arke-Server` response header. Send the rest of
-that job (status polls, fetching the output) to
-`/gen/video/on/<that server>/...`. To use a rented machine instead of a fixed URL,
-replace the server table with
-`tailscale = { hostname_prefix = "video-", port = 8000 }` and `auth_file`.
+Appends rows to `<state>/arke/fleet-samples.csv` recording which Salad machines are
+up. `scripts/fleet_report.py` combines that file and the log into cost per image.
+Off by default.

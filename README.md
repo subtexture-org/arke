@@ -31,17 +31,43 @@ callers  ->  Arke :1216  ->  render servers (sdapi)
 Arke needs Python 3.13 or newer and [uv](https://docs.astral.sh/uv/).
 
 ```
-git clone <this repository>
+git clone https://github.com/repolex-ai/arke.git
 cd arke
 uv sync
+```
+
+Create `~/.config/subtexture/arke/config.toml` naming one render server:
+
+```toml
+active = "local"
+
+[render_servers]
+local = "http://127.0.0.1:7860"
+```
+
+Start Arke, then check health:
+
+```
 .venv/bin/arke daemon start      # detached; returns once /arke/health answers
-.venv/bin/arke daemon status
 curl http://127.0.0.1:1216/arke/health
 ```
 
-With no configuration file Arke starts, answers health checks, and refuses render
-requests with `503` and `reason: "unconfigured"`. Copy `config.example.toml` to
-`~/.config/subtexture/arke/config.toml` and name a render server to change that.
+In the response, `configFile` should show the file you created, `active` should be
+`"local"`, and `renderServers` should list `local` with `reachable: true` once your
+render server answers (it is `null` for the first few seconds). Without a config
+file, render requests get `503` with `reason: "unconfigured"`. After editing the
+file later, run `.venv/bin/arke daemon restart`. `config.example.toml` lists every
+key.
+
+`arke start` runs Arke in the foreground, the same as `arke daemon run`; it does not
+detach, unlike `iris start`. To run in the background use `arke daemon start`, and
+check on it with `arke daemon status`.
+
+## With Iris
+
+Callers such as a queue service talk to Iris on port 1215. Iris forwards `/render`
+requests to Arke on port 1216 by default, and forwards `/gen` requests only when
+Iris's `gen.url` is set.
 
 ## Documentation
 
