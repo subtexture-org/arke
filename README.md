@@ -1,74 +1,55 @@
 # Arke
 
-In the myths Arke is the second, fainter rainbow that stands just outside the bright
-one. Here it is a gateway in front of render servers: a standalone passthrough on
-**:1216** that fronts the forge-neo sdapi surface and switches between render servers
-at one point.
+Arke is a small Python HTTP service, listening on port 1216, that sits between
+callers and the machines that render images and video. It is part of the
+Subtexture stack.
 
-## What it does
+Callers (the Iris perception server, queue services, your own scripts) talk to one
+address. Arke forwards each request to a render server that speaks the Stable
+Diffusion web UI API (`/sdapi/v1/...`), and returns the server's status and body
+unchanged. Behind that address it can:
 
-- **Passthrough**: `/forge-neo/{anything}` relays verbatim to the active render server —
-  method, query string, body, status code, response body, all untouched. Other than the
-  `forge-neo/` prefix, the sdapi is matched exactly.
-- **Switching**: named render servers in config;
-  `POST /servers/active {"name": "<server>"}` repoints everything; the choice is kept in
-  `~/.local/state/subtexture/arke/active.json`.
-- **Perimeter**: bound to 127.0.0.1 by default; callers reach the render servers
-  through Arke.
+- keep several render servers under names and switch between them;
+- spread `txt2img` and `img2img` jobs over a pool, one job per server at a time;
+- find render nodes on a Tailscale tailnet by tag and add them to the pool;
+- forward to generation servers that queue their own work, such as ComfyUI video,
+  under `/gen/<kind>`;
+- report its own state and the last answer from each upstream at `/arke/health`.
 
-## The pool and discovery
+Arke has no job queue, no prompt handling and no recipe engine. It reads a render
+request body only to count images when a server has a `max_batch` limit.
 
-- **The render pool**: GPU POSTs (txt2img / img2img) dispatch across `render_pool.enabled`
-  plus every node `arke.discovery` finds on the tailnet, one job per backend at a time
-  (the per-box lock lives here, where the backend is chosen). All busy → Arke's own 503
-  `reason: busy`; a job no card can take in one pass is restaged as `batch_size × n_iter`
-  on the biggest free card, or refused as `reason: oversize` when reshaping is off.
-- **Discovery**: forge nodes join the tailnet with a tag; Arke admits each one as its own
-  named backend once its `/healthz` answers, and reads the Salad group map to give each
-  node its one true class tag (`max_batch_by_tag`, `speed_rank`).
-
-## What it deliberately is not
-
-No queueing, no recipe engine, no payload inspection beyond the image count of a GPU
-POST.
-
-## Run
+## Where it sits
 
 ```
+callers  ->  Arke :1216  ->  render servers (sdapi)
+                         ->  generation servers (/gen/<kind>)
+```
+
+## Install and start
+
+Arke needs Python 3.13 or newer and [uv](https://docs.astral.sh/uv/).
+
+```
+git clone <this repository>
+cd arke
 uv sync
-.venv/bin/arke daemon start     # start detached; returns once health answers
-.venv/bin/arke daemon status    # exit status 0 when running, 3 when not
-.venv/bin/arke daemon stop      # end the running Arke and wait for it to exit
-.venv/bin/arke daemon run       # serve in the foreground (`arke start` is the same)
+.venv/bin/arke daemon start      # detached; returns once /arke/health answers
+.venv/bin/arke daemon status
+curl http://127.0.0.1:1216/arke/health
 ```
 
-Arke appends its log to `~/.local/state/subtexture/logs/arke.log`; at 50 MB the file
-is renamed to `arke.log.1` and a new one begun. The pid is in
-`~/.local/state/subtexture/run/arke.pid`. With `fleet_sampler.enabled` it also records
-which Salad machines are up, every few minutes, into
-`~/.local/state/subtexture/arke/fleet-samples.csv`; `scripts/fleet_report.py` turns
-the log and that file into cost per image.
+With no configuration file Arke starts, answers health checks, and refuses render
+requests with `503` and `reason: "unconfigured"`. Copy `config.example.toml` to
+`~/.config/subtexture/arke/config.toml` and name a render server to change that.
 
-## Generation servers that queue their own work (`/gen`)
+## Documentation
 
-Video clips, and any later model whose jobs are slow and queued, are served through
-`/gen/{kind}/pick/...` and `/gen/{kind}/on/{server}/...`: Arke keeps a table of which
-servers answer, picks one, and forwards requests unread and unchanged. A new model is
-a `gen.kinds` table in the config file. The contract and an example are at the top of
-`src/arke/gen.py`.
-Tests: `uv run pytest`.
+- [Install and run](docs/2026_12_10_INSTALL_AND_RUN.md): the `arke` command, files
+  and logs, the health and whoami routes.
+- [Configuration](docs/2026_12_10_CONFIGURATION.md): every config key, secrets,
+  the active server, auth mode, and worked examples.
+- [HTTP API](docs/2026_12_10_HTTP_API.md): every route with request, response and
+  status codes.
 
-Config: packaged defaults with the user's file laid over them. The first of these
-that exists is read: `$ARKE_CONFIG`, `./arke.yml`,
-`$SUBTEXTURE_CONFIG_DIR/arke/config.toml`, `~/.config/subtexture/arke/config.toml`,
-`~/.config/arke/config.toml`, `~/.config/arke/arke.yml`. `config.example.toml` lists
-every key. Arke never writes its config file.
-
-```
-GET  /arke/health        Arke's state from memory: version, config file, servers and their last
-                          outcome, gen kinds, two-hour counts (GET /health is the same body)
-GET  /arke/whoami        who Arke takes the caller to be, from the bearer token
-GET  /servers             named servers + active + pool + busy + discovered
-POST /servers/active      switch, kept in the state directory
-*    /forge-neo/{path}    the passthrough
-```
+Run the tests with `uv run pytest`. Licensed under Apache-2.0.
