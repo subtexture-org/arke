@@ -59,9 +59,9 @@ file, render requests get `503` with `reason: "unconfigured"`. After editing the
 file later, run `.venv/bin/arke daemon restart`. `config.example.toml` lists every
 key.
 
-`arke start` runs Arke in the foreground, the same as `arke daemon run`; it does not
-detach, unlike `iris start`. To run in the background use `arke daemon start`, and
-check on it with `arke daemon status`.
+`arke start` is the same as `arke daemon start`, like `iris start`: it starts Arke
+in the background and returns once health answers. Check on it with `arke daemon
+status`; run it in the foreground with `arke daemon run`.
 
 ## With Iris
 

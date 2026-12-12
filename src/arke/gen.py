@@ -161,7 +161,7 @@ def _probe(kind: dict, server: dict, key: str | None = None) -> dict:
             telemetry.note(key, error=row["error"])
         return row
     try:
-        req = urllib.request.Request(server["url"] + str(kind["probe_path"]), headers=server["auth"])
+        req = urllib.request.Request(server["url"] + str(kind.get("probe_path") or "/"), headers=server["auth"])
         with urllib.request.urlopen(req, timeout=_PROBE_TIMEOUT_S) as r:
             body = r.read()
         row["up"] = True

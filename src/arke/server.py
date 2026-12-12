@@ -211,6 +211,14 @@ def _gen_summary() -> tuple[dict, dict]:
     return kinds, cached
 
 
+def _capabilities(render_configured: bool) -> list[str]:
+    """What this install can serve: "forge" when a render server is set, then each /gen
+    kind once. A gen kind may also be named forge (a listing of the same servers)."""
+    from . import gen
+    caps = ["forge"] if render_configured else []
+    return caps + [k for k in sorted(gen.kinds()) if k not in caps]
+
+
 @app.get("/arke/health")
 @app.get("/health")
 def health() -> dict:
@@ -237,7 +245,7 @@ def health() -> dict:
         "uptimeSeconds": round(time.time() - telemetry.started_at, 1),
         "authMode": mode,
         "configFile": str(source) if source else None,
-        "configuredCapabilities": (["forge"] if render_configured else []) + sorted(gen.kinds()),
+        "configuredCapabilities": _capabilities(render_configured),
         "active": relay.active_name(),
         "active_url": relay.servers().get(relay.active_name()),
         "servers": sorted(relay.servers()),

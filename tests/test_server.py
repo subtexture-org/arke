@@ -133,3 +133,35 @@ def test_busy_and_backend_down_bodies_keep_their_fields(wired):
     r = wired.post("/forge-neo/sdapi/v1/txt2img", content=b"{}")
     assert (r.status_code, r.json()["reason"]) == (503, "backend_down")
     assert relay.pool_busy() == {"gone": False}                 # the lock was released
+
+
+def test_configured_capabilities_name_forge_once(monkeypatch):
+    """A gen kind named forge (a listing) and a render server both mean forge; health
+    lists it once."""
+    from arke import gen, server
+    monkeypatch.setattr(gen, "kinds", lambda: {"forge": {}, "ltx": {}})
+    assert server._capabilities(True) == ["forge", "ltx"]
+    assert server._capabilities(False) == ["forge", "ltx"]
+
+
+def test_a_gen_kind_without_probe_path_probes_the_root(monkeypatch):
+    """probe_path is optional: with none set, the probe asks for /."""
+    from arke import gen
+    seen = []
+
+    class _R:
+        status = 200
+        def read(self): return b"{}"
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    monkeypatch.setattr(gen.urllib.request, "urlopen",
+                        lambda req, timeout=None: seen.append(req.full_url) or _R())
+    row = gen._probe({}, {"url": "http://127.0.0.1:9", "auth": {}, "info": {}})
+    assert row["up"] and seen == ["http://127.0.0.1:9/"]
+
+
+def test_arke_start_is_daemon_start():
+    """`arke start` detaches like `iris start`."""
+    from arke import cli
+    assert cli._parser().parse_args(["start"]).action == "start"

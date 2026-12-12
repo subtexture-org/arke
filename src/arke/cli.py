@@ -6,8 +6,8 @@
     arke daemon restart             stop, then start
     arke daemon status [--json]     exit status 0 when running, 3 when not
 
-`arke start`, `arke stop` and `arke status` are short forms of `daemon run`,
-`daemon stop` and `daemon status`.
+`arke start`, `arke stop` and `arke status` are short forms of `daemon start`,
+`daemon stop` and `daemon status`, matching `iris start`.
 """
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def _parser() -> argparse.ArgumentParser:
     r.set_defaults(action="restart")
     add_status(dsub, "status", help="report on the running Arke (exit 0 running, 3 not)")
 
-    sub.add_parser("start", help="same as `daemon run`").set_defaults(action="run")
+    add_start(sub, "start", help="same as `daemon start`")
     add_stop(sub, "stop", help="same as `daemon stop`")
     add_status(sub, "status", help="same as `daemon status`")
     return p

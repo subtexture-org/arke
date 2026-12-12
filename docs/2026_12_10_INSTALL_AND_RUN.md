@@ -28,10 +28,8 @@ arke daemon restart              stop, then start
 arke daemon status [--json]      report on the running Arke
 ```
 
-Short forms: `arke start` is the same as `daemon run`. It runs in the foreground and
-does not detach, unlike `iris start`; use `arke daemon start` to run in the
-background. `arke stop` and `arke status` are the same as `daemon stop` and
-`daemon status`.
+Short forms: `arke start`, `arke stop` and `arke status` are the same as
+`daemon start`, `daemon stop` and `daemon status`, as with `iris`.
 
 - **run** serves until it is signalled. If another Arke is already running it
   prints the pid and exits with status 1. When stderr is a terminal, output goes to
