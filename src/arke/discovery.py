@@ -1,0 +1,334 @@
+"""arke.discovery: render servers found on the tailnet.
+
+A render node joins the tailnet carrying a tag, and Arke finds it by asking the
+local tailscale daemon which peers with that tag are online. Each node is its own
+name with its own address and its own one-job lock, and the render path to it is
+the tailnet's encrypted link: no shared public gateway, no shared gateway key and
+no gateway request-time limit.
+
+Off unless the config has (shown as YAML; TOML carries the same keys):
+
+    render_discovery:
+      tailscale:
+        tag: "tag:forge"           # peers carrying this tag join the pool
+        port: 8000                 # the node's allowlisting nginx (see deploy/salad)
+        api_auth_file: forge-auth  # secret file holding user:password; sent as Basic
+        pool: true                 # discovered nodes are pool members (default true)
+        max_batch: 3               # per-node cap; None = unlimited
+        max_batch_by_tag:          # a slower class gets smaller jobs (optional)
+          "tag:forge-laptop": 2
+        refresh_seconds: 15
+
+A node is admitted only when it is BOTH online on the tailnet AND answering its
+own /healthz (which the node's nginx only passes once forge itself answers) — so a
+box that is still loading its model is discovered but not yet dispatched to.
+
+DEGRADED IS NOT BROKEN: `tailscale` missing, daemon
+down, malformed JSON → keep the last good peer set and record the error; the
+static render_servers in the config are untouched by any of this. Renders never
+wait on discovery — the dispatch path reads a cached dict.
+"""
+from __future__ import annotations
+
+import sys
+import threading
+import time as _time
+import urllib.request
+
+from . import config, salad, tailnet, telemetry
+from . import credentials
+from .credentials import basic_auth
+
+_DEFAULT_REFRESH_S = 15.0
+_HEALTH_TIMEOUT_S = 8.0      # a busy forge answers /internal/ping late; 3s dropped healthy nodes
+_HEALTH_STRIKES = 2          # consecutive misses before a ready node is taken out of the pool
+# A peer set older than this is not evidence about the fleet any more.
+_MAX_STALENESS_S = 180.0
+
+
+def spec() -> dict | None:
+    """`render_discovery.tailscale` from config, or None when discovery is off."""
+    s = config.get("render_discovery", "tailscale", default=None)
+    return dict(s) if isinstance(s, dict) and s else None
+
+
+# name → {"url", "ip", "tags", "online", "ready", "error"}
+_peers: dict[str, dict] = {}
+_peers_at: float = 0.0
+_last_error: str | None = None
+_guard = threading.Lock()
+_thread: threading.Thread | None = None
+_thread_guard = threading.Lock()
+
+
+def parse_peers(status: dict, *, tag: str, port: int) -> dict[str, dict]:
+    """The tagged peers in one `tailscale status --json` document → {name: peer}.
+    Pure, so it can be tested on a canned document. IPv4 preferred for the URL
+    (a bare v6 literal needs brackets).
+    The hostname is the name: the node chose it for itself at `tailscale up`, so
+    it is unique and survives an IP change."""
+    found: dict[str, dict] = {}
+    for peer in tailnet.peers(status):
+        if tag not in peer["tags"]:
+            continue
+        found[peer["host"]] = {
+            "url": f"http://{peer['ipv4']}:{port}",
+            "ip": peer["ipv4"],
+            "tags": list(peer["tags"]),
+            "online": peer["online"],
+            "ready": False,
+            "error": None,
+        }
+    return found
+
+
+def _status_json(s: dict) -> dict:
+    return tailnet.status()
+
+
+def _healthy(url: str, hdrs: dict[str, str]) -> tuple[bool, str | None]:
+    """Does the node's nginx say forge is answering? /healthz is proxied to forge's
+    /internal/ping with the node's own API credential injected, so it is green only
+    when the model process is actually up — not merely when the container is."""
+    req = urllib.request.Request(url.rstrip("/") + "/healthz", method="GET")
+    for k, v in hdrs.items():
+        req.add_header(k, v)
+    try:
+        with urllib.request.urlopen(req, timeout=_HEALTH_TIMEOUT_S) as resp:
+            return resp.status == 200, None
+    except Exception as ex:                                   # noqa: BLE001
+        return False, f"{type(ex).__name__}: {str(ex)[:80]}"
+
+
+def refresh() -> None:
+    """One discovery pass. Never raises (background thread)."""
+    global _peers, _peers_at, _last_error
+    s = spec()
+    if not s:
+        return
+    try:
+        status = _status_json(s)
+        found = parse_peers(status, tag=str(s.get("tag") or "tag:forge"),
+                            port=int(s.get("port") or 8000))
+    except Exception as ex:                                   # noqa: BLE001
+        _last_error = f"{type(ex).__name__}: {str(ex)[:160]}"
+        print(f"arke-discovery PROBE-FAILED {_last_error} "
+              f"(keeping {len(_peers)} peer(s) from {_time.time() - _peers_at:.0f}s ago)",
+              file=sys.stderr)
+        return
+    g = _salad_groups_spec()
+    if g is not None:
+        class_tags = {str(t) for t in (g.get("tags") or {}).values()}
+        mapping = group_map()
+        global _groups_warned
+        if not mapping and not _groups_warned:
+            print("arke-discovery salad_groups: no machine→class map yet — class tags "
+                  "stay as advertised (every node wears all of them)", file=sys.stderr)
+            _groups_warned = True
+        apply_group_tags(found, mapping, class_tags)
+    hdrs = headers()
+    with _guard:
+        prev = {n: dict(p) for n, p in _peers.items()}
+    for name, peer in found.items():
+        if not peer["online"]:
+            continue
+        ok, err = _healthy(peer["url"], hdrs)
+        if ok:
+            telemetry.note(f"forge/{name}", status=200)
+        else:
+            telemetry.note(f"forge/{name}", error=err or "not ready")
+        was = prev.get(name) or {}
+        if ok:
+            peer["ready"], peer["error"], peer["strikes"] = True, None, 0
+            continue
+        # A node in the middle of a batch answers its health probe late, not never.
+        # One miss keeps the previous verdict and notes it; a node is out only
+        # after _HEALTH_STRIKES misses in a row.
+        strikes = int(was.get("strikes") or 0) + 1
+        peer["strikes"] = strikes
+        if was.get("ready") and strikes < _HEALTH_STRIKES:
+            peer["ready"], peer["error"] = True, f"probe miss {strikes}/{_HEALTH_STRIKES}: {err}"
+        else:
+            peer["ready"], peer["error"] = False, err
+    with _guard:
+        before = {n for n, p in _peers.items() if p.get("ready")}
+        _peers, _peers_at, _last_error = found, _time.time(), None
+        after = {n for n, p in found.items() if p.get("ready")}
+    for n in sorted(after - before):
+        print(f"arke-discovery +{n} ready at {found[n]['url']} tags={found[n]['tags']}",
+              file=sys.stderr)
+    for n in sorted(before - after):
+        why = found.get(n, {}).get("error") or ("offline" if n in found else "gone")
+        print(f"arke-discovery -{n} ({why})", file=sys.stderr)
+
+
+def servers() -> dict[str, str]:
+    """Discovered backends that are READY right now → {name: url}. Empty when
+    discovery is off, has never succeeded, or its last reading is too old."""
+    with _guard:
+        if not _peers or (_time.time() - _peers_at) > _MAX_STALENESS_S:
+            return {}
+        return {n: p["url"] for n, p in _peers.items() if p.get("ready")}
+
+
+def is_discovered(name: str) -> bool:
+    with _guard:
+        return name in _peers
+
+
+def headers() -> dict[str, str]:
+    """What every request to a discovered node carries, from render_discovery.tailscale:
+      api_auth_file   secret file holding user:password, sent as HTTP Basic
+      header_files    header name -> secret file holding its value
+      headers         literal header values
+    The older inline `api_auth` still works and draws a warning."""
+    s = spec() or {}
+    key = "render_discovery.tailscale"
+    out = credentials.headers(f"{key}.headers", s.get("headers"), s.get("header_files"),
+                              files_key=f"{key}.header_files")
+    cred = None
+    if s.get("api_auth_file"):
+        cred = credentials.read_secret(s["api_auth_file"])
+        if cred is None:
+            credentials._warn_once(f"no credential at {credentials.resolve(s['api_auth_file'])} "
+                                   f"(named by {key}.api_auth_file)")
+    if cred is None:
+        cred = credentials.inline(f"{key}.api_auth", s.get("api_auth"))
+    out.update(basic_auth(cred))
+    return out
+
+
+def tags_of(name: str) -> list[str]:
+    """The tailnet tags a discovered node carries; [] for a static or unknown name."""
+    with _guard:
+        return list((_peers.get(name) or {}).get("tags") or [])
+
+
+def max_batch_for(name: str) -> int | None:
+    """Per-node image cap: the first `max_batch_by_tag` entry matching one of the
+    node's tags wins, else the flat `max_batch`, else None (unlimited)."""
+    s = spec() or {}
+    with _guard:
+        tags = list((_peers.get(name) or {}).get("tags") or [])
+    by_tag = s.get("max_batch_by_tag") or {}
+    for t in tags:
+        if t in by_tag and by_tag[t] is not None:
+            return int(by_tag[t])
+    v = s.get("max_batch")
+    return int(v) if v is not None else None
+
+
+def pool_enabled() -> bool:
+    s = spec() or {}
+    return bool(s.get("pool", True))
+
+
+def snapshot() -> dict:
+    """What discovery currently believes, for /health and /servers."""
+    now = _time.time()
+    with _guard:
+        peers = {n: {k: p[k] for k in ("url", "online", "ready", "tags", "error")}
+                 for n, p in _peers.items()}
+        age = round(now - _peers_at, 1) if _peers_at else None
+    return {"peers": peers, "age_s": age,
+            "stale": (age is None) or (age > _MAX_STALENESS_S),
+            "error": _last_error}
+
+
+def _loop() -> None:
+    while True:
+        s = spec()
+        if not s:
+            _time.sleep(_DEFAULT_REFRESH_S)
+            continue
+        refresh()
+        _time.sleep(max(5.0, float(s.get("refresh_seconds", _DEFAULT_REFRESH_S))))
+
+
+def start() -> None:
+    """Begin discovering in the background. Idempotent; idles when unconfigured."""
+    global _thread
+    with _thread_guard:
+        if _thread is not None and _thread.is_alive():
+            return
+        if not spec():
+            return                      # off unless the user's config turns it on
+        _thread = threading.Thread(target=_loop, name="arke-discovery", daemon=True)
+        _thread.start()
+
+
+# ── class tags from the Salad group a machine belongs to ─────────────────────
+# Tailscale makes a node advertise its auth key's exact tag set. When one key
+# carries several class tags, every node arrives with all of them, and
+# max_batch_by_tag / speed_rank cannot tell the classes apart. Salad's control
+# plane knows which group each machine is in, so discovery asks it (cached, never
+# on the request path) and keeps only the class tag that is true. Config, under
+# render_discovery.tailscale:
+#
+#     salad_groups:
+#       org: <salad organization>
+#       project: <salad project>
+#       api_key_file: salad-api-key
+#       refresh_seconds: 60
+#       tags:                      # Salad group name → the class tag it means
+#         forge-3090: "tag:forge-3090"
+#         forge-5090: "tag:forge-5090"
+#
+# A node whose machine id is in no listed group keeps its advertised tags untouched.
+# A failed Salad call keeps the last map; no map yet means tags stay as advertised
+# (the first matching tag is used; logged once).
+_groups_map: dict[str, str] = {}      # machine_id → class tag
+_groups_at: float = 0.0
+_groups_warned = False
+
+
+def _salad_groups_spec() -> dict | None:
+    s = spec() or {}
+    g = s.get("salad_groups")
+    return dict(g) if isinstance(g, dict) and g.get("tags") else None
+
+
+def _fetch_group_map(g: dict) -> dict[str, str]:
+    """{machine_id: class tag} for every listed group, from Salad's instances API."""
+    key = salad.read_key(g.get("api_key_file"))
+    out: dict[str, str] = {}
+    for group, tag in (g.get("tags") or {}).items():
+        for inst in salad.instances(g["org"], g["project"], group, key):
+            mid = str(inst.get("machine_id") or "")
+            if mid:
+                out[mid] = str(tag)
+    return out
+
+
+def group_map() -> dict[str, str]:
+    """The cached machine→class map, refreshed at most every refresh_seconds."""
+    global _groups_map, _groups_at
+    g = _salad_groups_spec()
+    if g is None:
+        return {}
+    every = float(g.get("refresh_seconds", 60) or 60)
+    if _time.time() - _groups_at < every and _groups_map:
+        return _groups_map
+    try:
+        fresh = _fetch_group_map(g)
+        _groups_map, _groups_at = fresh, _time.time()
+    except Exception as ex:                                   # noqa: BLE001
+        print(f"arke-discovery salad_groups FAILED {type(ex).__name__}: {str(ex)[:120]} "
+              f"(keeping {len(_groups_map)} machine(s))", file=sys.stderr)
+        _groups_at = _time.time()                             # back off, do not hammer
+    return _groups_map
+
+
+def apply_group_tags(found: dict[str, dict], machine_tag: dict[str, str],
+                     class_tags: set[str]) -> dict[str, dict]:
+    """Pure: for each peer named forge-<machine_id> with a known group, replace its
+    class tags (the members of `class_tags`) with the one true class tag, keeping
+    every other tag in order. Unknown machines are left exactly as advertised."""
+    for name, peer in found.items():
+        mid = name.split("-", 1)[1] if "-" in name else name
+        true_tag = machine_tag.get(mid)
+        if not true_tag:
+            continue
+        kept = [t for t in peer.get("tags") or [] if t not in class_tags]
+        peer["tags"] = kept + [true_tag]
+    return found

@@ -1,0 +1,16 @@
+# salad-forge, layered on an image that already holds Forge and the models
+# (BASE_IMAGE, required): SageAttention 2.2.0 built for the 3090 (8.6), 4090 (8.9)
+# and 5090 (12.0) generations, so Forge's --sage flag has something to load, and the
+# current entrypoint.
+ARG BASE_IMAGE
+# No default: the build fails unless --build-arg BASE_IMAGE=... is given.
+FROM ${BASE_IMAGE}
+ENV TORCH_CUDA_ARCH_LIST="8.6;8.9;12.0" MAX_JOBS=8
+RUN python -c "import triton; print('triton', triton.__version__)" \
+    && nvcc --version | tail -1 \
+    && pip install --no-cache-dir --no-build-isolation "git+https://github.com/thu-ml/SageAttention.git@v2.2.0" \
+    && python -c "import sageattention, importlib.metadata as m; print('sageattention', m.version('sageattention'))"
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+EXPOSE 8000
+ENTRYPOINT ["/entrypoint.sh"]

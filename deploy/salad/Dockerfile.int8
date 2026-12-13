@@ -1,0 +1,11 @@
+# salad-forge with an INT8 checkpoint set as the default model, on a layered image
+# (BASE_IMAGE, required). For the 3090 class only: it has INT8 tensor cores and no FP8
+# ones, so an FP8 checkpoint is upcast there. The FP8 checkpoint stays in the image; a
+# render can still pick it with override_settings. The layer is large: pulls take longer.
+ARG BASE_IMAGE
+# No default: the build fails unless --build-arg BASE_IMAGE=... is given.
+FROM ${BASE_IMAGE}
+COPY models/checkpoint/pornmasterKrea2_v2TurboInt8.safetensors /app/forge-neo/models/Stable-diffusion/
+COPY config-int8.json /app/forge-neo/config.json
+EXPOSE 8000
+ENTRYPOINT ["/entrypoint.sh"]

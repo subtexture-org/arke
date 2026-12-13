@@ -1,0 +1,10 @@
+# salad-forge with an INT8 ConvRot checkpoint set as the default model, on a layered
+# image (BASE_IMAGE, required). For the 3090 class, which has INT8 tensor cores and no
+# FP8 ones. The FP8 checkpoint stays in the image.
+ARG BASE_IMAGE
+# No default: the build fails unless --build-arg BASE_IMAGE=... is given.
+FROM ${BASE_IMAGE}
+COPY models/checkpoint/krea2TurboNSFWV10Model_int8V1.safetensors /app/forge-neo/models/Stable-diffusion/
+COPY config-int8cr.json /app/forge-neo/config.json
+EXPOSE 8000
+ENTRYPOINT ["/entrypoint.sh"]
