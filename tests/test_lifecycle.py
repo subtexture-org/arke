@@ -70,7 +70,7 @@ def test_short_forms_map_to_the_daemon_actions(monkeypatch):
         with pytest.raises(SystemExit) as e:
             cli.main(argv)
         codes.append(e.value.code)
-    assert calls == ["run", "run", ("stop", 150), ("stop", 5.0), ("status", False),
+    assert calls == [("start", 60), "run", ("stop", 150), ("stop", 5.0), ("status", False),
                      ("status", True), ("start", 60)]
     assert codes == [0, 0, 0, 0, 3, 3, 0]
 

@@ -282,7 +282,7 @@ One table per kind, `[gen.kinds.<kind>]`:
 | Key | Meaning |
 | --- | --- |
 | `api` | Told to callers in `GET /gen`; Arke does not act on it. |
-| `probe_path` | Required. A GET path; any 200 means the server is up. |
+| `probe_path` | A GET path; any 200 means the server is up. Default `/`. |
 | `queue_fields` | Optional. `{ running = "...", pending = "..." }`: names of fields in the probe's JSON holding the queue (a list or a number). Used to pick the least busy server. |
 | `forward` | Default `true`. `false` makes the kind a listing: `GET /gen/<kind>` works, while `pick` and `on` answer 404 and name `send_to`. |
 | `send_to` | Told to callers when `forward` is `false`. |
