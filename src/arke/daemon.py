@@ -359,7 +359,7 @@ def summary(health: dict) -> str:
         lines.append(f"  gen      {kind}  {k.get('up')}/{k.get('servers')} servers up"
                      + ("" if k.get("forward", True) else "  (listing only)"))
     two = health.get("last2h") or {}
-    lines.append(f"  last 2h  {two.get('processed', 0)} forwarded, {two.get('failed', 0)} failed"
+    lines.append(f"  last 2h  {two.get('processed', 0)} answered, {two.get('failed', 0)} failed"
                  + (f", mean {two['meanMs']} ms" if two.get("meanMs") is not None else ""))
     lines.append(f"  log      {paths.log_file()}")
     return "\n".join(lines)

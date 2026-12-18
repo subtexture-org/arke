@@ -112,7 +112,9 @@ probed by this poller; their own threads report in.
 
 `last2h` covers 24 buckets of 5 minutes:
 
-- `processed`, `failed`, `meanMs`, `p95Ms`, `maxMs`: totals over the window;
+- `processed`, `failed`: calls the upstream answered, and calls it did not answer or
+  answered with status 500 or above. A call is counted in one or the other, never both;
+- `meanMs`, `p95Ms`, `maxMs`: timings over all of those calls;
 - `byKind`: the same per kind, where `/forge-neo` calls count as `forge` and
   `/gen/<kind>` calls count under the kind;
 - `bucketSeconds`, `bucketStartEpoch`, `processedBuckets`, `failedBuckets`: the
