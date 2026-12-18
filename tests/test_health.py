@@ -124,13 +124,13 @@ def test_forwarded_calls_are_counted_and_arkes_own_503_is_not(rig):
 
     h = c.get("/arke/health").json()
     two = h["last2h"]
-    assert (two["processed"], two["failed"]) == (4, 2)
-    assert two["byKind"]["forge"]["processed"] == 3 and two["byKind"]["forge"]["failed"] == 2
+    assert (two["processed"], two["failed"]) == (2, 2)
+    assert two["byKind"]["forge"]["processed"] == 1 and two["byKind"]["forge"]["failed"] == 2
     assert two["byKind"]["video"] == {"processed": 1, "failed": 0,
                                       "meanMs": two["byKind"]["video"]["meanMs"]}
     assert set(two["byKind"]["forge"]) == {"processed", "failed", "meanMs"}
-    assert sum(two["processedBuckets"]) == 4 and sum(two["failedBuckets"]) == 2
-    assert two["processedBuckets"][-1] == 4
+    assert sum(two["processedBuckets"]) == 2 and sum(two["failedBuckets"]) == 2
+    assert two["processedBuckets"][-1] == 2
     assert two["meanMs"] > 0 and two["maxMs"] >= two["p95Ms"] >= 0
 
     rows = {r["name"]: r for r in h["renderServers"]}
@@ -184,11 +184,11 @@ def test_last2h_ring_with_a_fake_clock():
     ring.record("forge", False, 300.0, now=t0 + 10)
     ring.record("video", True, 50.0, now=t0 + 300)
     snap = ring.snapshot(now=t0 + 300)
-    assert (snap["processed"], snap["failed"], snap["meanMs"]) == (3, 1, 150.0)
+    assert (snap["processed"], snap["failed"], snap["meanMs"]) == (2, 1, 150.0)
     assert snap["maxMs"] == 300.0 and snap["p95Ms"] == 300.0
-    assert snap["processedBuckets"][-2:] == [2, 1] and snap["failedBuckets"][-2:] == [1, 0]
+    assert snap["processedBuckets"][-2:] == [1, 1] and snap["failedBuckets"][-2:] == [1, 0]
     assert snap["bucketStartEpoch"] == t0 + 300 - 23 * 300
-    assert snap["byKind"] == {"forge": {"processed": 2, "failed": 1, "meanMs": 200.0},
+    assert snap["byKind"] == {"forge": {"processed": 1, "failed": 1, "meanMs": 200.0},
                               "video": {"processed": 1, "failed": 0, "meanMs": 50.0}}
     # two hours later the first bucket has left the window; the slot is reused cleanly
     later = ring.snapshot(now=t0 + 24 * 300)
@@ -208,4 +208,4 @@ def test_status_summary_reads_the_health_body(rig):
     assert f"active   box-a ({url})" in text
     assert "server   box-a  answering" in text and "server   gone  not yet asked" in text
     assert "gen      video  0/0 servers up" in text       # the probe has not run yet
-    assert "last 2h  1 forwarded, 0 failed" in text
+    assert "last 2h  1 answered, 0 failed" in text

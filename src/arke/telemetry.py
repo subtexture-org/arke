@@ -11,7 +11,8 @@ plus p95Ms and maxMs.
   * One event per call Arke FORWARDS to an upstream: a /forge-neo call counts under
     the kind "forge", a /gen/{kind}/... call under its kind.
   * GET requests are not counted: they are info reads and queue polls, not work.
-  * failed = the upstream did not answer at all, or answered 5xx.
+  * failed = the upstream did not answer at all, or answered 5xx. processed = every
+    other forwarded call. The two never overlap, and meanMs is over both.
   * A 503 that Arke itself originates (busy, oversize, unconfigured) is not an
     event: nothing was forwarded, so it is neither processed nor failed.
 
@@ -66,8 +67,7 @@ class Last2h:
             if slot[0] != n:
                 slot = self._slots[i] = [n, {}, [], 0.0]
             c = slot[1].setdefault(kind, [0, 0, 0.0])    # processed, failed, total ms
-            c[0] += 1
-            c[1] += 0 if ok else 1
+            c[0 if ok else 1] += 1
             c[2] += ms
             if len(slot[2]) < _SAMPLES_PER_BUCKET:
                 slot[2].append(ms)
@@ -94,17 +94,19 @@ class Last2h:
                     samples.extend(ms_list)
                     longest = max(longest, slot_max)
         processed = sum(t[0] for t in totals.values())
+        failed = sum(t[1] for t in totals.values())
+        calls = processed + failed
         total_ms = sum(t[2] for t in totals.values())
         samples.sort()
         p95 = samples[min(len(samples) - 1, int(0.95 * len(samples)))] if samples else None
         return {
             "processed": processed,
-            "failed": sum(t[1] for t in totals.values()),
-            "meanMs": round(total_ms / processed, 1) if processed else None,
+            "failed": failed,
+            "meanMs": round(total_ms / calls, 1) if calls else None,
             "p95Ms": round(p95, 1) if p95 is not None else None,
-            "maxMs": round(longest, 1) if processed else None,
+            "maxMs": round(longest, 1) if calls else None,
             "byKind": {k: {"processed": p, "failed": f,
-                           "meanMs": round(ms / p, 1) if p else None}
+                           "meanMs": round(ms / (p + f), 1) if p + f else None}
                        for k, (p, f, ms) in sorted(totals.items())},
             "bucketSeconds": BUCKET_S,
             "bucketStartEpoch": oldest * BUCKET_S,
