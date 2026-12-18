@@ -1,7 +1,7 @@
 # Configuration
 
 Arke reads one TOML file laid over packaged defaults. Every key is optional. With no
-file, Arke listens on `127.0.0.1:1216`, answers `/arke/health`, and refuses renders
+file, Arke listens on `127.0.0.1:7407`, answers `/arke/health`, and refuses renders
 with `503` and `reason: "unconfigured"`. `config.example.toml` in the repository
 lists every key with a placeholder value.
 
@@ -43,7 +43,7 @@ two seconds (see below).
 | `port` | see below | Port to listen on. |
 
 If `server.port` is unset, Arke uses `[ports] arke` from
-`~/.config/subtexture/config.toml` (the stack-wide file), and otherwise 1216. In
+`~/.config/subtexture/config.toml` (the stack-wide file), and otherwise 7407. In
 permissive auth mode anyone who can reach the port can use Arke, so leave `bind` on
 the loopback address unless `auth_mode` is `enforced`.
 
@@ -162,7 +162,7 @@ local = "http://127.0.0.1:7860"
 ```
 
 Restart, then check: `arke daemon restart && arke daemon status`. Send requests to
-`http://127.0.0.1:1216/forge-neo/sdapi/v1/txt2img`. A pool is not needed: with none,
+`http://127.0.0.1:7407/forge-neo/sdapi/v1/txt2img`. A pool is not needed: with none,
 every job goes to the active server, still one at a time.
 
 ### Two servers in a pool

@@ -78,7 +78,7 @@ def test_mode_env_then_file_then_permissive(monkeypatch):
     cfg = st.SubtexturePaths.from_env().global_config_file()
     assert st.auth_mode() == "permissive"                          # no file
     cfg.parent.mkdir(parents=True, exist_ok=True)
-    cfg.write_text("[ports]\narke = 1216\n")
+    cfg.write_text("[ports]\narke = 7407\n")
     assert st.auth_mode() == "permissive"                          # file without the key
     cfg.write_text('# comment\nauth_mode = "enforced" # strict\n[ports]\nsyrinx = 7405\n')
     assert st.auth_mode() == "enforced"

@@ -115,7 +115,7 @@ def test_the_log_caps_itself_keeping_one_old_file(tmp_path):
     ("arke daemon run", True),
     ("vim /src/arke", False),
     ("/venv/bin/python /src/arke/tool.py", False),
-    ("/venv/bin/python -m http.server 1216", False),
+    ("/venv/bin/python -m http.server 7407", False),
     ("/venv/bin/python -c pass arke", False),
     ("sleep 600", False),
     ("", False),

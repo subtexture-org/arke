@@ -3,7 +3,7 @@
 # Copy to ~/.config/subtexture/arke/config.toml and remove the leading "#" from the
 # lines you need. Lines that begin "# " (hash, space) are explanation; lines that
 # begin "#" directly are settings. Everything is optional: with no file at all Arke
-# listens on 127.0.0.1:1216, answers /arke/health, and refuses renders with
+# listens on 127.0.0.1:7407, answers /arke/health, and refuses renders with
 # 503 reason "unconfigured".
 #
 # Arke looks for its config in this order and reads the first file that exists:
@@ -30,8 +30,8 @@
 # In permissive mode anyone who can reach the port can use it: keep Arke on the
 # loopback address unless auth_mode is "enforced".
 #bind = "127.0.0.1"
-# Unset, the port is `[ports] arke` in ~/.config/subtexture/config.toml, else 1216.
-#port = 1216
+# Unset, the port is `[ports] arke` in ~/.config/subtexture/config.toml, else 7407.
+#port = 7407
 
 # Render servers by name: each value is the root URL of a server speaking the
 # Stable Diffusion web UI API (/sdapi/v1/...).

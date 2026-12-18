@@ -40,7 +40,7 @@ def test_packaged_defaults_name_no_machine(env):
     cfg = config.load(force=True)
     assert config.source() is None
     assert cfg["server"] == {"bind": "127.0.0.1"}
-    assert config.port() == 1216
+    assert config.port() == 7407
     assert cfg["render_servers"] == {} and cfg["active"] == ""
     assert cfg["gen"]["kinds"] == {}
     assert cfg["fleet_sampler"] == {"enabled": False}
@@ -103,7 +103,7 @@ probe_path = "/queue"
     assert cfg["server"]["bind"] == "127.0.0.1" and cfg["timeouts"]["read_s"] == 15
 
 
-def test_port_own_config_then_global_ports_then_1216(env, capsys):
+def test_port_own_config_then_global_ports_then_7407(env, capsys):
     from arke import config
     config.load(force=True)
     glob = _write(env / ".config/subtexture/config.toml", 'auth_mode = "permissive"\n[ports]\narke = 4242\n')
@@ -114,7 +114,7 @@ def test_port_own_config_then_global_ports_then_1216(env, capsys):
     (env / ".config/subtexture/arke/config.toml").unlink()
     config.load(force=True)
     glob.write_text("[ports\n")
-    assert config.port() == 1216
+    assert config.port() == 7407
     assert "cannot read [ports]" in capsys.readouterr().err
 
 

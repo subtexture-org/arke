@@ -1,6 +1,6 @@
 # HTTP API
 
-Arke serves HTTP on port 1216 by default. This page lists every route. Bodies are JSON
+Arke serves HTTP on port 7407 by default. This page lists every route. Bodies are JSON
 unless a route relays an upstream response, in which case the content type is the
 upstream's.
 

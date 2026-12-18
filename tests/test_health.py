@@ -69,7 +69,7 @@ def test_both_paths_give_the_same_body_with_every_field(rig):
     assert a == b
     assert a["ok"] is True and a["service"] == "arke" and a["version"] == __version__
     assert a["authMode"] == "permissive"
-    assert isinstance(a["pid"], int) and a["port"] == 1216
+    assert isinstance(a["pid"], int) and a["port"] == 7407
     assert a["startedAt"].endswith("Z")
     assert a["configFile"] is None                      # the test config is in memory only
     assert a["configuredCapabilities"] == ["forge", "video"]
