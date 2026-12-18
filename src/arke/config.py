@@ -27,7 +27,7 @@ from typing import Any
 
 from . import paths
 
-DEFAULT_PORT = 1216
+DEFAULT_PORT = 7407
 _DEFAULT_PATH = Path(__file__).parent / "arke.default.toml"
 
 _cache: dict | None = None
@@ -121,7 +121,7 @@ def get(*keys, default=None) -> Any:
 
 def port() -> int:
     """The port Arke listens on: `server.port` in Arke's config, else `[ports] arke`
-    in the stack-wide config.toml, else 1216."""
+    in the stack-wide config.toml, else 7407."""
     own = get("server", "port")
     if own is not None:
         return int(own)

@@ -1,6 +1,6 @@
 # Arke
 
-Arke is a small Python HTTP service, listening on port 1216, that sits between
+Arke is a small Python HTTP service, listening on port 7407, that sits between
 callers and the machines that render images and video. It is part of the
 Subtexture stack.
 
@@ -22,7 +22,7 @@ request body only to count images when a server has a `max_batch` limit.
 ## Where it sits
 
 ```
-callers  ->  Arke :1216  ->  render servers (sdapi)
+callers  ->  Arke :7407  ->  render servers (sdapi)
                          ->  generation servers (/gen/<kind>)
 ```
 
@@ -49,7 +49,7 @@ Start Arke, then check health:
 
 ```
 .venv/bin/arke daemon start      # detached; returns once /arke/health answers
-curl http://127.0.0.1:1216/arke/health
+curl http://127.0.0.1:7407/arke/health
 ```
 
 In the response, `configFile` should show the file you created, `active` should be
@@ -65,8 +65,8 @@ check on it with `arke daemon status`.
 
 ## With Iris
 
-Callers such as a queue service talk to Iris on port 1215. Iris forwards `/render`
-requests to Arke on port 1216 by default, and forwards `/gen` requests only when
+Callers such as a queue service talk to Iris on port 7406. Iris forwards `/render`
+requests to Arke on port 7407 by default, and forwards `/gen` requests only when
 Iris's `gen.url` is set.
 
 ## Documentation

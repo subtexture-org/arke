@@ -8,7 +8,7 @@ active = ""
 [server]
 bind = "127.0.0.1"
 # No port here on purpose: an unset server.port falls back to `[ports] arke` in the
-# stack-wide config.toml, and then to 1216.
+# stack-wide config.toml, and then to 7407.
 
 [render_servers]
 
