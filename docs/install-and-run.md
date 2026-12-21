@@ -24,7 +24,7 @@ Check the install:
 arke daemon run                  serve in the foreground
 arke daemon start [--timeout S]  start detached; return once health answers
 arke daemon stop [--timeout S]   end the running Arke and wait for it to exit
-arke daemon restart              stop, then start
+arke daemon restart [--timeout S]  stop, then start
 arke daemon status [--json]      report on the running Arke
 ```
 
