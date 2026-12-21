@@ -31,10 +31,10 @@ arke set <id> <value>            change one control
 arke set <id> --default          put one control back to its configured value
 ```
 
-Short forms: `arke start` is the same as `daemon run`. It runs in the foreground and
-does not detach, unlike `iris start`; use `arke daemon start` to run in the
-background. `arke stop` and `arke status` are the same as `daemon stop` and
-`daemon status`.
+Short forms: `arke run`, `arke start`, `arke stop`, `arke restart` and `arke status`
+are the same as the `daemon` actions of those names. `arke start` runs Arke in the
+background and returns when health answers, as `iris start` does; `arke run` stays
+in the terminal.
 
 `controls` and `set` talk to the running Arke; see "Controls" in the HTTP API. They
 send the token given with `--token` or in `SUBTEXTURE_TOKEN`. With neither, they ask

@@ -65,14 +65,15 @@ def test_short_forms_map_to_the_daemon_actions(monkeypatch):
     monkeypatch.setattr(daemon, "stop", lambda drain=daemon.DRAIN_S: calls.append(("stop", drain)) or 0)
     monkeypatch.setattr(daemon, "status", lambda as_json=False: calls.append(("status", as_json)) or 3)
     codes = []
-    for argv in (["start"], ["daemon", "run"], ["stop"], ["daemon", "stop", "--timeout", "5"],
-                 ["status"], ["daemon", "status", "--json"], ["daemon", "start"]):
+    for argv in (["run"], ["daemon", "run"], ["stop"], ["daemon", "stop", "--timeout", "5"],
+                 ["status"], ["daemon", "status", "--json"], ["daemon", "start"], ["start"],
+                 ["start", "--timeout", "9"]):
         with pytest.raises(SystemExit) as e:
             cli.main(argv)
         codes.append(e.value.code)
     assert calls == ["run", "run", ("stop", 150), ("stop", 5.0), ("status", False),
-                     ("status", True), ("start", 60)]
-    assert codes == [0, 0, 0, 0, 3, 3, 0]
+                     ("status", True), ("start", 60), ("start", 60), ("start", 9.0)]
+    assert codes == [0, 0, 0, 0, 3, 3, 0, 0, 0]
 
 
 def test_paths_for_pid_log_and_samples(tmp_path, monkeypatch):

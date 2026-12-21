@@ -10,8 +10,8 @@
     arke set <id> <value>           change one control
     arke set <id> --default         put one control back to its configured value
 
-`arke start`, `arke stop` and `arke status` are short forms of `daemon run`,
-`daemon stop` and `daemon status`.
+`arke run`, `arke start`, `arke stop`, `arke restart` and `arke status` are short
+forms of the same `daemon` actions. `start` detaches; `run` stays in the terminal.
 
 `controls` and `set` talk to the running Arke. They send the token in --token or
 $SUBTEXTURE_TOKEN; with neither they ask `git lex identity token --owner`. On an
@@ -61,7 +61,12 @@ def _parser() -> argparse.ArgumentParser:
     r.set_defaults(action="restart")
     add_status(dsub, "status", help="report on the running Arke (exit 0 running, 3 not)")
 
-    sub.add_parser("start", help="same as `daemon run`").set_defaults(action="run")
+    sub.add_parser("run", help="same as `daemon run`").set_defaults(action="run")
+    add_start(sub, "start", help="same as `daemon start`")
+    rs = sub.add_parser("restart", help="same as `daemon restart`")
+    rs.add_argument("--timeout", type=float, default=None, metavar="SECONDS",
+                    help="how long to wait for the stop, and again for the start")
+    rs.set_defaults(action="restart")
     add_stop(sub, "stop", help="same as `daemon stop`")
     add_status(sub, "status", help="same as `daemon status`")
 
