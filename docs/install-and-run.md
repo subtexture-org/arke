@@ -29,6 +29,8 @@ arke daemon status [--json]      report on the running Arke
 arke controls [--json]           what can be switched, and how each stands
 arke set <id> <value>            change one control
 arke set <id> --default          put one control back to its configured value
+arke config show [--json]        the config in effect and which file set what
+arke config check [--json]       problems in the config; exit 1 on an error
 ```
 
 Short forms: `arke run`, `arke start`, `arke stop`, `arke restart` and `arke status`

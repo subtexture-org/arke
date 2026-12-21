@@ -9,6 +9,8 @@
     arke controls [--json]          what can be switched, and how each stands
     arke set <id> <value>           change one control
     arke set <id> --default         put one control back to its configured value
+    arke config show [--json]       the config in effect and which file set what
+    arke config check [--json]      problems in the config (exit 1 on an error)
 
 `arke run`, `arke start`, `arke stop`, `arke restart` and `arke status` are short
 forms of the same `daemon` actions. `start` detaches; `run` stays in the terminal.
@@ -75,6 +77,14 @@ def _parser() -> argparse.ArgumentParser:
                        help="the caller's token (default: $SUBTEXTURE_TOKEN, then the "
                             "machine owner's from `git lex identity token --owner`)")
 
+    cf = sub.add_parser("config", help="show the config in effect, or check it")
+    cfsub = cf.add_subparsers(dest="config_command", metavar="<action>", required=True)
+    for word, text in (("show", "the values in effect and which file set them"),
+                       ("check", "problems in the config; exit 1 on an error")):
+        one = cfsub.add_parser(word, help=text)
+        one.add_argument("--json", action="store_true")
+        one.set_defaults(action=f"config-{word}")
+
     c = sub.add_parser("controls", help="list what can be switched, and how each stands")
     c.add_argument("--json", action="store_true", help="print the list as JSON")
     add_token(c)
@@ -96,6 +106,10 @@ def main(argv: list[str] | None = None) -> None:
     if action is None:
         parser.print_help(sys.stderr)
         raise SystemExit(2)
+    if action in ("config-show", "config-check"):
+        from . import configcheck
+        fn = configcheck.show_command if action == "config-show" else configcheck.check_command
+        raise SystemExit(fn(args.json))
     from . import daemon
     if action == "run":
         code = daemon.run()

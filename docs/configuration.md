@@ -5,7 +5,12 @@ file, Arke listens on `127.0.0.1:7407`, answers `/arke/health`, and refuses rend
 with `503` and `reason: "unconfigured"`. `config.example.toml` in the repository
 lists every key with a placeholder value.
 
-Arke never writes its config file.
+Arke never writes its config file. `arke config show` prints every value in effect,
+marks the ones the config file or the stack file set, and lists what a control last
+chose. `arke config check` reports a top-level key Arke does not read, an address that
+is not a URL, an `active` that names no server, a machine or clip server that cannot
+work as written, and a credential file that is not there; it exits 1 when any of those
+is an error. Both read files only and work while Arke is stopped.
 
 ## Where the file is looked for
 
