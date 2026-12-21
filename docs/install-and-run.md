@@ -26,12 +26,19 @@ arke daemon start [--timeout S]  start detached; return once health answers
 arke daemon stop [--timeout S]   end the running Arke and wait for it to exit
 arke daemon restart [--timeout S]  stop, then start
 arke daemon status [--json]      report on the running Arke
+arke controls [--json]           what can be switched, and how each stands
+arke set <id> <value>            change one control
+arke set <id> --default          put one control back to its configured value
 ```
 
 Short forms: `arke start` is the same as `daemon run`. It runs in the foreground and
 does not detach, unlike `iris start`; use `arke daemon start` to run in the
 background. `arke stop` and `arke status` are the same as `daemon stop` and
 `daemon status`.
+
+`controls` and `set` talk to the running Arke; see "Controls" in the HTTP API. In
+enforced mode `set` needs the machine owner's token: pass `--token`, or set
+`SUBTEXTURE_TOKEN`.
 
 - **run** serves until it is signalled. If another Arke is already running it
   prints the pid and exits with status 1. When stderr is a terminal, output goes to

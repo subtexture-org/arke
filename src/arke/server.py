@@ -41,7 +41,7 @@ import time
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.concurrency import run_in_threadpool
 
-from . import __version__, config, relay, telemetry
+from . import __version__, config, controls, relay, telemetry
 from . import subtexture_auth as auth
 
 
@@ -65,9 +65,13 @@ async def _lifespan(_app: FastAPI):
 #   open   GET /arke/health, /health, /arke/whoami, /openapi.json
 #   admin  /servers/active: the machine owner (owner.json) when enforced; when
 #          permissive no token is needed, but a token that is sent must be the owner's
+#   change POST /arke/controls/{id}: the machine owner, as for admin, or a service
+#          the machine owner granted the scope arke:admin. That scope is never in
+#          the default grants; the owner adds it on purpose.
 #   use    everything else. Enforced: a valid token; a service's token needs the
 #          scope arke:use in its grant. Permissive: no token needed, a bad one is 401.
 SCOPE = "arke:use"
+ADMIN_SCOPE = "arke:admin"
 _OPEN = {"/arke/health", "/health", "/arke/whoami", "/openapi.json"}
 gate = auth.Gate()
 
@@ -77,13 +81,37 @@ def route_class(method: str, path: str) -> str:
         return "open"
     if path == "/servers/active":
         return "admin"
+    if method == "POST" and path.startswith("/arke/controls/"):
+        return "change"
     return "use"
 
 
 def _authorize(request: Request) -> None:
     kind = route_class(request.method, request.url.path)
-    if kind != "open":
+    if kind == "change":
+        _check_change(request.headers.get("authorization"))
+    elif kind != "open":
         gate.check(kind, request.headers.get("authorization"), SCOPE)
+
+
+def _check_change(authorization: str | None) -> None:
+    """Allow a change to a control or raise Denial. A service may when the machine
+    owner granted it arke:admin; a grant from anyone else does not count. Anyone
+    else is held to the admin rule: the machine owner's own token, or no token at
+    all on a permissive machine."""
+    caller = gate.identify(authorization)
+    if caller is None or caller.actor is None:
+        gate.check("admin", authorization)
+        return
+    auth.require_scope(caller, ADMIN_SCOPE)
+    try:
+        owner = gate.keys().owner()
+    except auth.AuthError as e:
+        raise auth.Denial.forbidden(f"the machine owner cannot be read: {e}") from e
+    if owner is None or not owner.matches(caller):
+        raise auth.Denial.forbidden(
+            f"{ADMIN_SCOPE} counts only in a grant from the machine owner; this grant "
+            f"is from {caller.subject}")
 
 
 app = FastAPI(title="arke", docs_url=None, redoc_url=None, lifespan=_lifespan,
@@ -256,6 +284,32 @@ def health() -> dict:
 def _discovery_configured() -> bool:
     from . import discovery
     return discovery.spec() is not None
+
+
+@app.get("/arke/controls")
+def list_controls(request: Request) -> dict:
+    """Everything a person can switch in Arke; see arke.controls for an entry."""
+    try:
+        _check_change(request.headers.get("authorization"))
+        can, reason = True, None
+    except auth.Denial as denial:
+        can, reason = False, denial.reason
+    return {"service": "arke", "controls": controls.entries(can, reason)}
+
+
+@app.post("/arke/controls/{control_id}")
+async def change_control(control_id: str, request: Request) -> Response:
+    try:
+        body = json.loads(await request.body() or b"{}")
+    except ValueError:
+        body = None
+    try:
+        entry = controls.change(control_id, body)
+    except controls.Refused as refused:
+        return Response(json.dumps(refused.body()), status_code=refused.status,
+                        media_type="application/json")
+    return Response(json.dumps(entry), status_code=202 if entry["state"] == "changing" else 200,
+                    media_type="application/json")
 
 
 @app.get("/servers")

@@ -388,3 +388,75 @@ def status(as_json: bool = False) -> int:
         return EXIT_NOT_RUNNING
     print(json.dumps(health) if as_json else summary(health))
     return 0
+
+
+# ── controls ─────────────────────────────────────────────────────────────────────
+
+def _call(method: str, route: str, body: dict | None, token: str | None) -> tuple[int, object]:
+    """One request to the running Arke: (status, decoded JSON body). Status 0 when
+    nothing answers."""
+    token = token or os.environ.get("SUBTEXTURE_TOKEN") or None
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(base_url() + route, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"null")
+        except ValueError:
+            return e.code, None
+    except (urllib.error.URLError, OSError, ValueError):
+        return 0, None
+
+
+def _typed(value: str):
+    """A command-line value as a control takes it: on/off for a toggle, else the text."""
+    return {"on": True, "true": True, "off": False, "false": False}.get(value.lower(), value)
+
+
+def _control_line(e: dict) -> str:
+    value = "on" if e["value"] is True else "off" if e["value"] is False else (e["value"] or "none")
+    line = f"{e['id']:<28} {str(value):<16} {e['state']:<12} {e['detail']}"
+    if e.get("options"):
+        names = [str(o["value"]) + (" (unavailable)" if o.get("disabled") else "")
+                 for o in e["options"]]
+        line += f"\n{'':<28} choices: {', '.join(names)}"
+    if not e["canChange"]:
+        line += f"\n{'':<28} you cannot change this: {e['cannotChangeReason']}"
+    return line
+
+
+def controls(as_json: bool = False, token: str | None = None) -> int:
+    """Print the running Arke's controls. Exit 0, or 3 when Arke is not running."""
+    status, doc = _call("GET", "/arke/controls", None, token)
+    if status != 200 or not isinstance(doc, dict):
+        print("arke: not running" if status == 0
+              else f"arke: the controls list was refused ({status}): {doc}", file=sys.stderr)
+        return EXIT_NOT_RUNNING if status == 0 else 1
+    if as_json:
+        print(json.dumps(doc))
+    else:
+        print(f"{'control':<28} {'value':<16} {'state':<12} detail")
+        for e in doc["controls"]:
+            print(_control_line(e))
+    return 0
+
+
+def set_control(control_id: str, value: str | None, *, reset: bool = False,
+                token: str | None = None) -> int:
+    """Change one control on the running Arke and print how it stands afterwards."""
+    body = {"reset": True} if reset else {"value": _typed(value or "")}
+    status, doc = _call("POST", "/arke/controls/" + control_id, body, token)
+    if status == 0:
+        print("arke: not running", file=sys.stderr)
+        return EXIT_NOT_RUNNING
+    if status not in (200, 202) or not isinstance(doc, dict):
+        why = (doc or {}).get("detail") or (doc or {}).get("error") if isinstance(doc, dict) else doc
+        print(f"arke: not changed ({status}): {why}", file=sys.stderr)
+        return 1
+    print(_control_line(doc))
+    return 0
