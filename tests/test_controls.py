@@ -97,3 +97,20 @@ def test_the_command_line_lists_and_sets(client, identity, monkeypatch, capsys):
     assert daemon.set_control("render.active", "box-z") == 1
     assert "not a configured render server" in capsys.readouterr().err
     assert daemon.set_control("render.active", None, reset=True) == 0
+
+
+def test_enforced_reading_the_list_needs_only_a_read_scope(client, identity, monkeypatch):
+    _enforce(monkeypatch)
+
+    def read(scope, name):
+        return client.get("/arke/controls",
+                          headers={"Authorization": identity.service(scope, name=name)})
+
+    assert client.get("/arke/controls").status_code == 401
+    r = read("pan:read", "a")
+    assert r.status_code == 403 and r.json()["scope_required"] == "arke:read"
+    for i, scope in enumerate(["arke:read", "arke:use", "arke:admin"]):
+        r = read(scope, f"s{i}")
+        assert r.status_code == 200 and r.json()["controls"][0]["canChange"] is False
+    assert client.get("/servers", headers={"Authorization": identity.service("arke:read", name="z")}
+                      ).status_code == 403                      # read opens nothing else

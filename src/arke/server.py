@@ -65,6 +65,8 @@ async def _lifespan(_app: FastAPI):
 #   open   GET /arke/health, /health, /arke/whoami, /openapi.json
 #   admin  /servers/active: the machine owner (owner.json) when enforced; when
 #          permissive no token is needed, but a token that is sent must be the owner's
+#   read   GET /arke/controls: as use, but a service's grant may hold arke:read,
+#          arke:use or arke:admin. A page that only shows state needs no more.
 #   change POST /arke/controls/{id}: the machine owner, as for admin, or a service
 #          the machine owner granted the scope arke:admin. That scope is never in
 #          the default grants; the owner adds it on purpose.
@@ -72,6 +74,7 @@ async def _lifespan(_app: FastAPI):
 #          scope arke:use in its grant. Permissive: no token needed, a bad one is 401.
 SCOPE = "arke:use"
 ADMIN_SCOPE = "arke:admin"
+READ_SCOPES = ("arke:read", SCOPE, ADMIN_SCOPE)
 _OPEN = {"/arke/health", "/health", "/arke/whoami", "/openapi.json"}
 gate = auth.Gate()
 
@@ -83,6 +86,8 @@ def route_class(method: str, path: str) -> str:
         return "admin"
     if method == "POST" and path.startswith("/arke/controls/"):
         return "change"
+    if method == "GET" and path == "/arke/controls":
+        return "read"
     return "use"
 
 
@@ -90,8 +95,18 @@ def _authorize(request: Request) -> None:
     kind = route_class(request.method, request.url.path)
     if kind == "change":
         _check_change(request.headers.get("authorization"))
+    elif kind == "read":
+        _check_read(request.headers.get("authorization"))
     elif kind != "open":
         gate.check(kind, request.headers.get("authorization"), SCOPE)
+
+
+def _check_read(authorization: str | None) -> None:
+    """Allow a read of the controls list or raise Denial: the use rule, except that
+    a service's grant needs only one of READ_SCOPES."""
+    caller = gate.check("use", authorization)
+    if caller is not None and not any(caller.allows_scope(s) for s in READ_SCOPES):
+        auth.require_scope(caller, READ_SCOPES[0])
 
 
 def _check_change(authorization: str | None) -> None:
