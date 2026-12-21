@@ -13,8 +13,9 @@
 `arke start`, `arke stop` and `arke status` are short forms of `daemon run`,
 `daemon stop` and `daemon status`.
 
-`controls` and `set` talk to the running Arke. On an enforced machine `set` needs the
-machine owner's token: pass --token, or set SUBTEXTURE_TOKEN.
+`controls` and `set` talk to the running Arke. They send the token in --token or
+$SUBTEXTURE_TOKEN; with neither they ask `git lex identity token --owner`. On an
+enforced machine `set` needs the machine owner's token.
 """
 from __future__ import annotations
 
@@ -66,7 +67,8 @@ def _parser() -> argparse.ArgumentParser:
 
     def add_token(s):
         s.add_argument("--token", default=None, metavar="TOKEN",
-                       help="the caller's token (default: $SUBTEXTURE_TOKEN)")
+                       help="the caller's token (default: $SUBTEXTURE_TOKEN, then the "
+                            "machine owner's from `git lex identity token --owner`)")
 
     c = sub.add_parser("controls", help="list what can be switched, and how each stands")
     c.add_argument("--json", action="store_true", help="print the list as JSON")

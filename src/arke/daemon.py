@@ -392,10 +392,28 @@ def status(as_json: bool = False) -> int:
 
 # ── controls ─────────────────────────────────────────────────────────────────────
 
+def _own_token(change: bool) -> str | None:
+    """A token for a command that was given none: the machine owner's from git-lex,
+    and for a read, this session's own when that is refused. git-lex gives the
+    owner's to a person at a terminal and refuses inside an agent's session. None
+    when git-lex is not installed or gives neither; the request then goes without."""
+    import subprocess
+    for extra in (["--owner"],) if change else (["--owner"], []):
+        try:
+            r = subprocess.run(["git", "lex", "identity", "token", *extra], capture_output=True,
+                               text=True, timeout=15, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        token = r.stdout.strip()
+        if r.returncode == 0 and token and len(token.split()) == 1:
+            return token
+    return None
+
+
 def _call(method: str, route: str, body: dict | None, token: str | None) -> tuple[int, object]:
     """One request to the running Arke: (status, decoded JSON body). Status 0 when
     nothing answers."""
-    token = token or os.environ.get("SUBTEXTURE_TOKEN") or None
+    token = token or os.environ.get("SUBTEXTURE_TOKEN") or _own_token(method != "GET")
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token

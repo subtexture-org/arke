@@ -114,3 +114,26 @@ def test_enforced_reading_the_list_needs_only_a_read_scope(client, identity, mon
         assert r.status_code == 200 and r.json()["controls"][0]["canChange"] is False
     assert client.get("/servers", headers={"Authorization": identity.service("arke:read", name="z")}
                       ).status_code == 403                      # read opens nothing else
+
+
+def test_with_no_token_given_the_command_asks_git_lex(monkeypatch):
+    import subprocess
+
+    from arke import daemon
+    asked = []
+
+    def run(cmd, **kw):
+        asked.append(cmd[4:])
+        owner = "--owner" in cmd
+        return subprocess.CompletedProcess(cmd, 1 if owner else 0, "" if owner else "session-token\n", "")
+    monkeypatch.setattr(subprocess, "run", run)
+    assert daemon._own_token(change=False) == "session-token" and asked == [["--owner"], []]
+    asked.clear()
+    assert daemon._own_token(change=True) is None and asked == [["--owner"]]  # never the session's
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "owner-token\n", ""))
+    assert daemon._own_token(change=True) == "owner-token"
+
+    def missing(cmd, **kw):
+        raise FileNotFoundError("git")
+    monkeypatch.setattr(subprocess, "run", missing)
+    assert daemon._own_token(change=False) is None
