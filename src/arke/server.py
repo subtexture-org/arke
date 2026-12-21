@@ -49,12 +49,13 @@ from . import subtexture_auth as auth
 async def _lifespan(_app: FastAPI):
     """Start the background threads (all daemon threads; each idles when its config
     block is absent): tailnet discovery, the fleet sampler, the generation-server
-    probe, the render-server health poller. None of them is on the render path."""
-    from . import discovery, fleet_sampler, gen
+    probe, the rented-group reader, the render-server health poller. None of them is on the render path."""
+    from . import discovery, fleet_sampler, gen, groups
     telemetry.started_at = time.time()
     discovery.start()
     fleet_sampler.start()
     gen.start()
+    groups.start()
     telemetry.start()
     yield
 

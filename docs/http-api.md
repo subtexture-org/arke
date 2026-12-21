@@ -83,6 +83,15 @@ Arke's controls:
 | --- | --- | --- |
 | `render.active` | select | The active render server. The same choice as `POST /servers/active`. |
 | `machine.<name>.use` | select | Which server a machine runs, for each machine under `[machines]` in the config. The choices are its configured uses and `off`. |
+| `group.<name>.run` | toggle | A rented group listed under `[rented_groups]`: on asks the provider to run it, off stops it. `costs` is its price per hour while it runs. |
+
+A change to `group.<name>.run` asks the provider and answers with what the provider
+then says. While machines are being found, or are still stopping, the entry is
+`changing`, `detail` gives the counts, and `retryAfterMs` says when Arke will have
+read the provider again. A group that was asked to run and has no machine yet stays
+`changing` for as long as the provider takes. `{"reset": true}` is `422`
+`no_default`: the state is the provider's, and there is no configured value. A
+request the provider refuses is `502` `provider_refused`.
 
 A change to `machine.<name>.use` answers `202`: Arke waits for the work in hand on the
 machine, stops the server that runs, starts the one chosen, and waits until it

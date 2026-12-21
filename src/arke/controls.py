@@ -34,7 +34,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from . import machines, relay
+from . import groups, machines, relay
 
 
 class Refused(Exception):
@@ -164,12 +164,82 @@ def _set_machine_use(name: str, body: dict) -> None:
         raise Refused(409, "busy", "a change is under way; read the control again when it is done")
 
 
+# ── group.<name>.run ─────────────────────────────────────────────────────────────
+
+def _group_run(name: str) -> dict:
+    cfg = groups.names()[name]
+    what = str(cfg.get("label") or name)
+    wrong, row = groups.problem(), groups.row(name)
+    value = target = retry = costs = confirm = None
+    if wrong:
+        state, detail = "unavailable", wrong
+    elif row is None:
+        state, detail = "unavailable", "the provider lists no group of this name in the project"
+    else:
+        n, up = row["replicas"], row["running"]
+        machines_ = f"{n} machine" + ("" if n == 1 else "s")
+        if row["price"] is not None:
+            costs = {"amount": row["price"], "currency": "USD", "per": "hour"}
+        asked_on = row["status"] != "stopped"
+        retry = int(float(groups.spec().get("refresh_seconds") or 30) * 1000)
+        if not asked_on and not (up or row["stopping"]):
+            value, state, retry = False, "ready", None
+            detail = "stopped; nothing is rented"
+            confirm = (f"Starting this rents {machines_} at "
+                       + (f"about ${row['price']:.2f} an hour" if row["price"] is not None
+                          else "a price the provider did not give")
+                       + " until it is stopped.")
+        elif not asked_on:
+            value, target, state = True, False, "changing"
+            detail = f"stopping; {up + row['stopping']} of {n} still up"
+        elif up >= n:
+            value, state, retry = True, "ready", None
+            detail = f"running; {up} of {n} up at {row['priority']} priority"
+            confirm = f"Stopping this ends the work on {machines_}; requests they serve will fail."
+        else:
+            value, target, state = up > 0, True, "changing"
+            waiting = row["allocating"] + row["creating"]
+            detail = (f"asked to run; {up} of {n} up, {waiting} being found or started "
+                      f"at {row['priority']} priority. The provider gives no time for this.")
+            confirm = "Stopping this gives up the wait for a machine." if up == 0 else (
+                f"Stopping this ends the work on {up} machine(s); requests they serve will fail.")
+    return _entry(
+        id=f"group.{name}.run", capability=str(cfg.get("capability") or "rented"),
+        group="rented", order=40, label=what,
+        help="A rented group of machines. On asks the provider to run it, and it costs "
+             "money for every hour it is up; off stops it.",
+        kind="toggle", value=value, target=target, retryAfterMs=retry, costs=costs,
+        confirm=confirm, state=state, detail=detail, source="default",
+        changedAt=(row or {}).get("updated"),
+        version=_version("group", name, value, target, state, detail))
+
+
+def _set_group_run(name: str, body: dict) -> None:
+    if body.get("reset") is True:
+        raise Refused(422, "no_default", "a rented group has no configured value to go back to; "
+                                         'send {"value": true} or {"value": false}')
+    on = body.get("value")
+    if not isinstance(on, bool):
+        raise Refused(422, "bad_value", 'send {"value": true} to run it or {"value": false} to stop it')
+    wrong = groups.problem()
+    if wrong or groups.row(name) is None:
+        raise Refused(409, "unavailable", wrong or "the provider lists no group of this name")
+    try:
+        groups.run(name, on)
+    except Exception as e:                            # noqa: BLE001 — the provider's refusal, as is
+        raise Refused(502, "provider_refused",
+                      f"the provider did not take the request: {type(e).__name__}: {str(e)[:160]}") from e
+
+
 def _controls() -> dict:
-    """Every control by id: (read, write). The machine controls follow the config."""
+    """Every control by id: (read, write). The machine and group controls follow the config."""
     found = {"render.active": (_render_active, _set_render_active)}
     for name in machines.spec():
         found[f"machine.{name}.use"] = (lambda n=name: _machine_use(n),
                                         lambda body, n=name: _set_machine_use(n, body))
+    for name in groups.names():
+        found[f"group.{name}.run"] = (lambda n=name: _group_run(n),
+                                      lambda body, n=name: _set_group_run(n, body))
     return found
 
 
@@ -179,7 +249,7 @@ def entries(can_change: bool, reason: str | None) -> list[dict]:
     """Every control, in order, marked with whether this caller may change it."""
     out = [read() | {"canChange": can_change, "cannotChangeReason": None if can_change else reason}
            for read, _ in _controls().values()]
-    return sorted(out, key=lambda e: e["order"])
+    return sorted(out, key=lambda e: (e["order"], e["id"]))
 
 
 def change(control_id: str, body) -> dict:

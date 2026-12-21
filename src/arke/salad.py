@@ -1,7 +1,8 @@
 """arke.salad — the one client for SaladCloud's public API.
 
 Used by discovery (which container group a machine is in), the fleet sampler (which
-machines are up) and scripts/fleet_report.py (prices). Organization, project and the
+machines are up), the rented-group controls (state, price, start and stop) and
+scripts/fleet_report.py (prices). Organization, project and the
 API key file always come from the user's config; nothing here has a default for them.
 """
 from __future__ import annotations
@@ -31,6 +32,14 @@ def get(org: str, path: str, key: str) -> dict:
                                  headers={"Salad-Api-Key": key, "User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=_TIMEOUT_S) as r:
         return json.loads(r.read())
+
+
+def post(org: str, path: str, key: str) -> None:
+    """POST {API}/organizations/{org}/{path} with no body. Raises on a refusal."""
+    req = urllib.request.Request(f"{API}/organizations/{org}/{path}", data=b"", method="POST",
+                                 headers={"Salad-Api-Key": key, "User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=_TIMEOUT_S) as r:
+        r.read()
 
 
 def groups(org: str, project: str, key: str) -> list[dict]:

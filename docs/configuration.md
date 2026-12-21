@@ -356,6 +356,42 @@ when = { machine = "gpu-box", use = "clips" }
 A render server needs no `when`: while its machine is on another use it does not
 answer, and the pool passes over it as it does any server that is down.
 
+## Rented groups a person can start and stop: `[rented_groups]`
+
+A rented group costs money while it runs. List one here and Arke offers a control,
+`group.<name>.run`, that shows its hourly price, starts or stops it at the provider,
+and reports what the provider says: stopped, asked to run with machines being found,
+or running with how many are up.
+
+```toml
+[rented_groups]
+org = "my-org"
+project = "my-project"
+api_key_file = "salad-api-key"
+refresh_seconds = 30
+
+[rented_groups.groups.forge-big]
+label = "Rented picture servers"
+capability = "pictures"
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `org`, `project` | required | The SaladCloud organization and project the groups are in. |
+| `api_key_file` | required | A file holding the API key; see Secrets. |
+| `refresh_seconds` | `30` | How often the listed groups are read. |
+| `groups.<name>` | none | One table per group, named as the provider names it. Only listed groups are read or changed. |
+| `groups.<name>.label` | the name | What the control is called. |
+| `groups.<name>.capability` | `rented` | The row a page puts the control on. |
+
+Arke starts or stops a group only when its control is changed, and it stores nothing:
+the state is the provider's. The price shown is the provider's GPU price for the
+group's priority, averaged over its GPU classes and multiplied by its replicas. CPU
+and memory add a little that is not counted.
+
+Machines in a running group are found by tailnet discovery as before; this section
+only starts and stops them.
+
 ## Secrets
 
 Every credential key ends in `_file` or lives in a `*_files` table. Its value is the
