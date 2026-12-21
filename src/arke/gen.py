@@ -46,6 +46,12 @@ Adding a model is a config block, not code:
     url = "http://192.0.2.10:8188"
     info = { max_seconds = 15 }        # relayed to callers as written
 
+    [gen.kinds.ltx.servers.shared-box]
+    url = "http://192.0.2.11:8188"
+    when = { machine = "shared-box", use = "clips" }
+                                       # in the table only while that machine is on
+                                       # that use (see machines.py)
+
     [gen.kinds.ltx.servers.rented]
     tailscale = { hostname_prefix = "ltx-", port = 8000 }   # or tag = "tag:ltx"
     auth_file = "comfy-api-auth"       # a file holding user:password
@@ -67,7 +73,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import config, tailnet, telemetry
+from . import config, machines, tailnet, telemetry
 from .credentials import basic_auth, read_secret, resolve
 
 _PROBE_TIMEOUT_S = 6.0
@@ -131,6 +137,10 @@ def _expand(kind: dict, status: dict | None) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for name, s in (kind.get("servers") or {}).items():
         s = s or {}
+        when = s.get("when")
+        if isinstance(when, dict) and not machines.in_use(str(when.get("machine")),
+                                                          str(when.get("use"))):
+            continue                                  # its machine is on something else
         auth, auth_error = _auth(s)
         base = {"auth": auth, "auth_error": auth_error, "info": s.get("info") or {}}
         if s.get("url"):

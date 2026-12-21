@@ -34,7 +34,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from . import relay
+from . import machines, relay
 
 
 class Refused(Exception):
@@ -97,7 +97,80 @@ def _set_render_active(body: dict) -> None:
                       f"{sorted(relay.servers())}") from None
 
 
-_CONTROLS = {"render.active": (_render_active, _set_render_active)}
+# ── machine.<name>.use ───────────────────────────────────────────────────────────
+
+def _machine_use(name: str) -> dict:
+    cfg = machines.spec()[name]
+    what = str(cfg.get("label") or name)
+    wrong = machines.problem(name)
+    chosen, set_at = machines.stored(name)
+    value = machines.current(name) if not wrong else None
+    moving, failed = machines.changing(name), machines.failed(name)
+    target = retry = None
+    if wrong:
+        state, detail = "unavailable", wrong
+    elif moving:
+        state, detail, target, retry = "changing", moving["step"], moving["target"], 3000
+    elif failed:
+        state, detail = "failed", failed
+    elif chosen is not None and chosen != value:
+        state = "failed"
+        detail = (f"set to {machines.label(name, chosen)}, but "
+                  + ("nothing answers on it" if value == machines.OFF
+                     else f"it is on {machines.label(name, value)}")
+                  + "; choose again to change it")
+    else:
+        state = "ready"
+        detail = ("nothing is running on it" if value == machines.OFF
+                  else f"{machines.label(name, value)} is answering")
+    stops = None
+    if not wrong and value != machines.OFF:
+        stops = (f"This stops {machines.label(name, value)} on {what}, after its work in "
+                 "hand. Requests that need it will fail until it is chosen again.")
+    options = []
+    for use in [*machines.uses(name), machines.OFF]:
+        same = (not wrong and value != machines.OFF and use != machines.OFF
+                and machines._server(name, use) == machines._server(name, value))
+        options.append({"value": use, "label": machines.label(name, use)}
+                       | ({"confirm": stops} if stops and use != value and not same else {}))
+    return _entry(
+        id=f"machine.{name}.use", capability="machines", group="backends",
+        order=5, label=what,
+        help="Which server this machine runs. It can run one at a time; Arke waits for "
+             "the work in hand, stops it, and starts the one chosen.",
+        kind="select", value=value, target=target, retryAfterMs=retry, options=options,
+        state=state, detail=detail,
+        source="control" if chosen is not None else "default", changedAt=set_at,
+        version=_version("machine", name, value, target, state, chosen, set_at, detail))
+
+
+def _set_machine_use(name: str, body: dict) -> None:
+    wrong = machines.problem(name)
+    if wrong:
+        raise Refused(409, "unavailable", wrong)
+    if body.get("reset") is True:
+        if machines.changing(name):
+            raise Refused(409, "busy", "a change is under way; read the control again when it is done")
+        machines.forget(name)
+        return
+    use = body.get("value")
+    choices = [*machines.uses(name), machines.OFF]
+    if not isinstance(use, str) or not use:
+        raise Refused(422, "bad_value", 'send {"value": "<use>"} or {"reset": true}')
+    if use not in choices:
+        raise Refused(422, "unknown_option",
+                      f"{use!r} is not a use of this machine; the choices are {choices}")
+    if not machines.change(name, use):
+        raise Refused(409, "busy", "a change is under way; read the control again when it is done")
+
+
+def _controls() -> dict:
+    """Every control by id: (read, write). The machine controls follow the config."""
+    found = {"render.active": (_render_active, _set_render_active)}
+    for name in machines.spec():
+        found[f"machine.{name}.use"] = (lambda n=name: _machine_use(n),
+                                        lambda body, n=name: _set_machine_use(n, body))
+    return found
 
 
 # ── the list and a change ────────────────────────────────────────────────────────
@@ -105,18 +178,19 @@ _CONTROLS = {"render.active": (_render_active, _set_render_active)}
 def entries(can_change: bool, reason: str | None) -> list[dict]:
     """Every control, in order, marked with whether this caller may change it."""
     out = [read() | {"canChange": can_change, "cannotChangeReason": None if can_change else reason}
-           for read, _ in _CONTROLS.values()]
+           for read, _ in _controls().values()]
     return sorted(out, key=lambda e: e["order"])
 
 
 def change(control_id: str, body) -> dict:
     """Apply one change and return the updated entry. Raises Refused."""
-    if control_id not in _CONTROLS:
+    known = _controls()
+    if control_id not in known:
         raise Refused(404, "unknown_control",
-                      f"{control_id!r} is not a control; the controls are {sorted(_CONTROLS)}")
+                      f"{control_id!r} is not a control; the controls are {sorted(known)}")
     if not isinstance(body, dict):
         raise Refused(422, "bad_body", 'send a JSON object: {"value": ...} or {"reset": true}')
-    read, write = _CONTROLS[control_id]
+    read, write = known[control_id]
     sent = body.get("version")
     if sent is not None and sent != read()["version"]:
         raise Refused(409, "stale_version",

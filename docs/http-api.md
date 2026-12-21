@@ -82,6 +82,15 @@ Arke's controls:
 | `id` | Kind | What it switches |
 | --- | --- | --- |
 | `render.active` | select | The active render server. The same choice as `POST /servers/active`. |
+| `machine.<name>.use` | select | Which server a machine runs, for each machine under `[machines]` in the config. The choices are its configured uses and `off`. |
+
+A change to `machine.<name>.use` answers `202`: Arke waits for the work in hand on the
+machine, stops the server that runs, starts the one chosen, and waits until it
+answers. Read the list again after `retryAfterMs`; `detail` says which step it is on.
+The entry ends `ready`, or `failed` with the reason, for example that a job was still
+running after the wait, in which case nothing was stopped. `value` is always what
+answers on the machine, so a machine that was restarted shows `off`, and choosing its
+use again starts it. A second change while one runs is `409` `busy`.
 
 ### `POST /arke/controls/{id}`
 
@@ -93,6 +102,8 @@ one last read.
 - `404` `{"error": "unknown_control", "detail": "..."}`.
 - `409` `{"error": "stale_version", "detail": "..."}`: the control changed since it
   was read. Read it again and retry.
+- `409` `{"error": "busy" | "unavailable", "detail": "..."}`: a change to that control
+  is under way, or its config is incomplete.
 - `422` `{"error": "bad_body" | "bad_value" | "unknown_option", "detail": "..."}`.
 
 A value set here is kept in Arke's state directory. The config file is never

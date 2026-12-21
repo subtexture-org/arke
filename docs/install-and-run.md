@@ -78,6 +78,7 @@ Arke follows the Subtexture directory layout. The state directory is
 | `<state>/logs/arke.log` | log, appended to |
 | `<state>/logs/arke.log.1` | the one rotated log file |
 | `<state>/arke/active.json` | the active-server choice made at run time |
+| `<state>/arke/machines.json` | which use each machine under `[machines]` was last put on |
 | `<state>/arke/fleet-samples.csv` | fleet sampler output, if enabled |
 
 The log is capped at 50 MB. When it reaches the cap it is renamed to `arke.log.1`

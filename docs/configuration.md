@@ -293,6 +293,69 @@ table that stands for every online tailnet machine matching it, listed under its
 hostname. Optional on both: `auth_file` (`user:password`, sent as HTTP Basic) and
 `info` (a table relayed to callers as written).
 
+## Machines that run one server at a time: `[machines]`
+
+A machine with one GPU can often run a picture server or a clip server, not both.
+Describe it here and Arke offers a control, `machine.<name>.use`, that makes the
+change: `arke set machine.gpu-box.use clips`, or the same from a page. Nobody edits
+this file to switch.
+
+```toml
+[machines.gpu-box]
+label = "GPU box"
+ssh = ["ssh", "-o", "BatchMode=yes", "gpu-box"]
+wait_idle_s = 600
+start_timeout_s = 180
+
+[machines.gpu-box.uses.pictures]
+label = "Pictures (in the pool)"
+start = "cd ~/forge && (nohup ./start.sh >> forge.log 2>&1 &)"
+stop = "pkill -f forge/launch.py"
+probe = "http://192.0.2.10:7860/sdapi/v1/progress"
+render_server = "gpu-box"
+
+[machines.gpu-box.uses.clips]
+label = "Clips (in the pool)"
+start = "~/comfy/start.sh"
+stop = "pkill -f comfy/main.py"
+probe = "http://192.0.2.10:8188/queue"
+queue_fields = { running = "queue_running", pending = "queue_pending" }
+
+[machines.gpu-box.uses.mine]
+label = "Clips, for my own use (not in the pool)"
+as = "clips"
+pooled = false
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `label` | the name | What the control is called. |
+| `ssh` | none, required | The command that reaches the machine, as a list. Each `start` or `stop` is added as one more argument. It must work with no password prompt. |
+| `wait_idle_s` | `600` | How long a change waits for the work in hand. When it runs out the change fails and nothing is stopped. |
+| `start_timeout_s` | `180` | How long a started server may take to answer its probe. |
+| `uses.<use>.label` | the name | The choice as a person reads it. |
+| `uses.<use>.start`, `.stop` | required | Commands run on the machine. `start` must return, so put a server in the background. |
+| `uses.<use>.probe` | required | A URL; `GET` answering 200 means the server is up. |
+| `uses.<use>.render_server` | none | The render server this use is. A change away from it waits for its render and lets no new one start. |
+| `uses.<use>.queue_fields` | none | Where the probe's JSON holds the jobs running and waiting, as for `[gen]`. A change away waits until both are empty. |
+| `uses.<use>.as` | none | Another use whose server this one is. Moving between the two stops and starts nothing. |
+| `uses.<use>.pooled` | `true` | `false` marks the use that offers the server to nobody. A server found running that no control started counts as this use. |
+
+`off` is always a choice. The commands come from this file only; a request names a
+use and never a command.
+
+A use is offered to callers by what refers to it. A generation server with `when` is
+in its kind's table only while its machine is on that use:
+
+```toml
+[gen.kinds.ltx.servers.gpu-box]
+url = "http://192.0.2.10:8188"
+when = { machine = "gpu-box", use = "clips" }
+```
+
+A render server needs no `when`: while its machine is on another use it does not
+answer, and the pool passes over it as it does any server that is down.
+
 ## Secrets
 
 Every credential key ends in `_file` or lives in a `*_files` table. Its value is the
