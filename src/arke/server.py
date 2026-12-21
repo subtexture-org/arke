@@ -237,7 +237,7 @@ def health() -> dict:
         "uptimeSeconds": round(time.time() - telemetry.started_at, 1),
         "authMode": mode,
         "configFile": str(source) if source else None,
-        "configuredCapabilities": (["forge"] if render_configured else []) + sorted(gen.kinds()),
+        "configuredCapabilities": sorted(({"forge"} if render_configured else set()) | set(gen.kinds())),
         "active": relay.active_name(),
         "active_url": relay.servers().get(relay.active_name()),
         "servers": sorted(relay.servers()),

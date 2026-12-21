@@ -48,6 +48,8 @@ def _parser() -> argparse.ArgumentParser:
     add_start(dsub, "start", help="start detached and wait until health answers")
     add_stop(dsub, "stop", help="end the running Arke and wait for it to exit")
     r = dsub.add_parser("restart", help="stop, then start")
+    r.add_argument("--timeout", type=float, default=None, metavar="SECONDS",
+                   help="how long to wait for the stop, and again for the start")
     r.set_defaults(action="restart")
     add_status(dsub, "status", help="report on the running Arke (exit 0 running, 3 not)")
 
@@ -72,7 +74,8 @@ def main(argv: list[str] | None = None) -> None:
     elif action == "stop":
         code = daemon.stop(args.timeout or daemon.DRAIN_S)
     elif action == "restart":
-        code = daemon.stop() or daemon.start()
+        code = (daemon.stop(args.timeout or daemon.DRAIN_S)
+                or daemon.start(args.timeout or daemon.START_WAIT_S))
     else:
         code = daemon.status(as_json=args.json)
     raise SystemExit(code)

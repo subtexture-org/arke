@@ -174,3 +174,28 @@ def test_fleet_sampler_writes_an_error_row_when_the_key_is_missing(tmp_path):
     rows = fleet_sampler.sample({"org": "example-org", "project": "example-project",
                                  "api_key_file": str(tmp_path / "absent")})
     assert len(rows) == 1 and rows[0][3] == "error:RuntimeError"
+
+
+def test_a_kind_named_forge_is_listed_once(monkeypatch):
+    from fastapi.testclient import TestClient
+    from arke import gen, server
+    monkeypatch.setattr(gen, "kinds", lambda: {"forge": {}, "video": {}})
+    caps = TestClient(server.app).get("/arke/health").json()["configuredCapabilities"]
+    assert caps.count("forge") <= 1 and caps == sorted(caps)
+
+
+def test_a_kind_without_a_probe_path_says_so():
+    from arke import gen
+    row = gen._probe({}, {"url": "http://192.0.2.1:1", "info": {}, "auth": {}})
+    assert row["up"] is False and "probe_path" in row["error"] and "KeyError" not in row["error"]
+
+
+def test_restart_passes_its_timeout_to_stop_and_start(monkeypatch):
+    import pytest
+    from arke import cli, daemon
+    seen = {}
+    monkeypatch.setattr(daemon, "stop", lambda s=None: seen.setdefault("stop", s) and 0)
+    monkeypatch.setattr(daemon, "start", lambda s=None: seen.setdefault("start", s) and 0)
+    with pytest.raises(SystemExit):
+        cli.main(["daemon", "restart", "--timeout", "7"])
+    assert seen == {"stop": 7.0, "start": 7.0}

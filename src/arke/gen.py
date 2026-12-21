@@ -160,6 +160,11 @@ def _probe(kind: dict, server: dict, key: str | None = None) -> dict:
         if key:
             telemetry.note(key, error=row["error"])
         return row
+    if not kind.get("probe_path"):
+        row["error"] = "this kind has no probe_path, so its servers cannot be checked"
+        if key:
+            telemetry.note(key, error=row["error"])
+        return row
     try:
         req = urllib.request.Request(server["url"] + str(kind["probe_path"]), headers=server["auth"])
         with urllib.request.urlopen(req, timeout=_PROBE_TIMEOUT_S) as r:
