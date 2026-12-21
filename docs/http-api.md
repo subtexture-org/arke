@@ -23,6 +23,7 @@ upstream's.
 | open | `GET /arke/health`, `GET /health`, `GET /arke/whoami`, `GET /openapi.json` | no token | no token |
 | admin | `POST /servers/active` | the machine owner's token; otherwise `403` | no token; a token that is sent must be the owner's |
 | change | `POST /arke/controls/{id}` | the machine owner's token, or a service token whose grant from the machine owner holds `arke:admin`; otherwise `403` | no token; a token that is sent must be one of those two |
+| read | `GET /arke/controls` | a valid token; a service token needs `arke:read`, `arke:use` or `arke:admin` | no token; a token that is sent must be valid |
 | use | everything else | a valid token, with scope `arke:use` for a service token | no token; a token that is sent must be valid |
 
 Refusals:
@@ -54,7 +55,7 @@ show and change them without knowing Arke.
 
 ### `GET /arke/controls`
 
-Use. `200` `{"service": "arke", "controls": [entry, ...]}`, in a stable order.
+Read. `200` `{"service": "arke", "controls": [entry, ...]}`, in a stable order.
 
 | Field | Meaning |
 | --- | --- |
