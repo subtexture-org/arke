@@ -6,8 +6,15 @@
     arke daemon restart             stop, then start
     arke daemon status [--json]     exit status 0 when running, 3 when not
 
+    arke controls [--json]          what can be switched, and how each stands
+    arke set <id> <value>           change one control
+    arke set <id> --default         put one control back to its configured value
+
 `arke start`, `arke stop` and `arke status` are short forms of `daemon run`,
 `daemon stop` and `daemon status`.
+
+`controls` and `set` talk to the running Arke. On an enforced machine `set` needs the
+machine owner's token: pass --token, or set SUBTEXTURE_TOKEN.
 """
 from __future__ import annotations
 
@@ -56,6 +63,22 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("start", help="same as `daemon run`").set_defaults(action="run")
     add_stop(sub, "stop", help="same as `daemon stop`")
     add_status(sub, "status", help="same as `daemon status`")
+
+    def add_token(s):
+        s.add_argument("--token", default=None, metavar="TOKEN",
+                       help="the caller's token (default: $SUBTEXTURE_TOKEN)")
+
+    c = sub.add_parser("controls", help="list what can be switched, and how each stands")
+    c.add_argument("--json", action="store_true", help="print the list as JSON")
+    add_token(c)
+    c.set_defaults(action="controls")
+    st = sub.add_parser("set", help="change one control")
+    st.add_argument("id", help="the control, as `arke controls` names it")
+    st.add_argument("value", nargs="?", default=None, help="the new value")
+    st.add_argument("--default", action="store_true", dest="reset",
+                    help="put the control back to its configured value")
+    add_token(st)
+    st.set_defaults(action="set")
     return p
 
 
@@ -73,6 +96,12 @@ def main(argv: list[str] | None = None) -> None:
         code = daemon.start(args.timeout or daemon.START_WAIT_S)
     elif action == "stop":
         code = daemon.stop(args.timeout or daemon.DRAIN_S)
+    elif action == "controls":
+        code = daemon.controls(as_json=args.json, token=args.token)
+    elif action == "set":
+        if args.reset == (args.value is not None):
+            parser.error("give a value, or --default, and not both")
+        code = daemon.set_control(args.id, args.value, reset=args.reset, token=args.token)
     elif action == "restart":
         code = (daemon.stop(args.timeout or daemon.DRAIN_S)
                 or daemon.start(args.timeout or daemon.START_WAIT_S))

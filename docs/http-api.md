@@ -22,6 +22,7 @@ upstream's.
 | --- | --- | --- | --- |
 | open | `GET /arke/health`, `GET /health`, `GET /arke/whoami`, `GET /openapi.json` | no token | no token |
 | admin | `POST /servers/active` | the machine owner's token; otherwise `403` | no token; a token that is sent must be the owner's |
+| change | `POST /arke/controls/{id}` | the machine owner's token, or a service token whose grant from the machine owner holds `arke:admin`; otherwise `403` | no token; a token that is sent must be one of those two |
 | use | everything else | a valid token, with scope `arke:use` for a service token | no token; a token that is sent must be valid |
 
 Refusals:
@@ -45,6 +46,60 @@ Open. Returns `{"identity", "caller", "actor", "service": "arke", "authMode"}`, 
 `username`, `squad`, `genesis`, `scope` and `expires` when a valid token is sent.
 `caller` and `actor` are `null` without a token. A token that is sent and not
 accepted returns `401` in either mode.
+
+## Controls
+
+The things a person can switch in Arke, as one list. A page or a command line can
+show and change them without knowing Arke.
+
+### `GET /arke/controls`
+
+Use. `200` `{"service": "arke", "controls": [entry, ...]}`, in a stable order.
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Stable name, for example `render.active`. |
+| `capability`, `group` | Which row and which section of a page the control belongs to. |
+| `order` | Stable position in the list. |
+| `label`, `help` | Fixed text. |
+| `kind` | `toggle`, `select` or `action`. An action also has `actionLabel`. |
+| `value` | What is in effect. |
+| `target` | The value being moved to while `state` is `changing`; otherwise `null`. |
+| `options` | For a select: `[{"value", "label"}]`. An option may carry `disabled` with a `reason`, `costs` and `confirm`. |
+| `state`, `detail` | `ready`, `changing`, `failed` or `unavailable`, and why in plain words. |
+| `retryAfterMs` | While changing: when to read the list again. |
+| `canChange`, `cannotChangeReason` | Whether the caller who asked may change it, and why not. |
+| `costs` | `{"amount", "currency", "per"}` for something rented; otherwise `null`. |
+| `confirm` | A sentence to show before a disruptive change; otherwise `null`. |
+| `needsRestart` | Whether a change waits for a restart. |
+| `source` | `default`, `stack file`, `own file` or `control`. |
+| `changedAt` | When a control last set it; otherwise `null`. |
+| `version` | Send it back with a change. |
+
+Arke's controls:
+
+| `id` | Kind | What it switches |
+| --- | --- | --- |
+| `render.active` | select | The active render server. The same choice as `POST /servers/active`. |
+
+### `POST /arke/controls/{id}`
+
+Change. Body: `{"value": <new value>, "version": "<version>"}`, or `{"reset": true}`
+to go back to the configured value. `version` is optional; when sent, it must be the
+one last read.
+
+- `200` the updated entry. `202` the updated entry with `state: "changing"`.
+- `404` `{"error": "unknown_control", "detail": "..."}`.
+- `409` `{"error": "stale_version", "detail": "..."}`: the control changed since it
+  was read. Read it again and retry.
+- `422` `{"error": "bad_body" | "bad_value" | "unknown_option", "detail": "..."}`.
+
+A value set here is kept in Arke's state directory. The config file is never
+rewritten.
+
+The scope `arke:admin` is not part of the default grants. The machine owner adds it
+to a service's grant on purpose, and it counts only in a grant from the machine
+owner.
 
 ## Render servers
 

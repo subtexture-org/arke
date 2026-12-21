@@ -89,6 +89,30 @@ def active_name() -> str:
     return _active or _config_active()
 
 
+def active_source() -> tuple[str, str | None]:
+    """Where the active server comes from, and when a control set it:
+    ("control", setAt), ("own file", None) or ("default", None)."""
+    if _stored_active() is not None or (_active_loaded and _active):
+        try:
+            set_at = json.loads(paths.active_file().read_text()).get("setAt")
+        except (OSError, ValueError, AttributeError):
+            set_at = None
+        return "control", set_at
+    return ("own file", None) if _config_active() else ("default", None)
+
+
+def reset_active() -> None:
+    """Forget the stored choice, so the config's `active` is in effect again."""
+    global _active, _active_loaded
+    _active, _active_loaded = None, True
+    try:
+        paths.active_file().unlink()
+    except FileNotFoundError:
+        pass
+    print(f"arke-switch: stored choice removed; active render server is "
+          f"{_config_active()!r} from config", file=sys.stderr)
+
+
 def unconfigured(*, needs_active: bool) -> str | None:
     """Why no render can be attempted at all, or None when one can. `needs_active` is
     true for every request except a pool-dispatched GPU job. Distinct from "busy" and
