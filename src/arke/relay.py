@@ -125,6 +125,9 @@ def unconfigured(*, needs_active: bool) -> str | None:
         return (f"no active render server: set `active` in {where} "
                 f"or POST /servers/active")
     if not needs_active and not pool_names() and not discovery.spec():
+        if any(v is False for v in pool_choices().values()):
+            return ("no render server is in the pool: every one was taken out with a "
+                    "control; put one back with `arke set server.<name>.pool on`")
         return (f"no render server is in the pool: set `active` or "
                 f"render_pool.enabled in {where}")
     return None
@@ -188,14 +191,84 @@ def pool_names() -> list[str]:
     `render_pool.enabled` in config, filtered to known servers; absent/empty →
     [active]."""
     from . import discovery
-    pool = config.get("render_pool", "enabled", default=None) or []
     known = servers()
-    names = [n for n in pool if n in known]
+    chosen = pool_choices()
+    names = [n for n in _config_pool() if n in known and chosen.get(n) is not False]
+    names += [n for n in sorted(known) if chosen.get(n) is True and n not in names]
     if discovery.pool_enabled():
         # Discovered nodes join after the static pool, so configured servers are
         # tried first.
         names += [n for n in discovery.servers() if n not in names]
-    return names or ([active_name()] if active_name() else [])
+    if names:
+        return names
+    # With no pool at all the active server takes the jobs, unless a control took
+    # that very server out: then the pool is empty and says so.
+    active = active_name()
+    return [active] if active and chosen.get(active) is not False else []
+
+
+def _config_pool() -> list[str]:
+    return [str(n) for n in (config.get("render_pool", "enabled", default=None) or [])]
+
+
+def pool_choices() -> dict:
+    """{server: in the pool or not} as a control last left it, with when it was set
+    under "setAt". Only configured servers count; the config says the rest."""
+    try:
+        doc = json.loads(paths.pool_file().read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        print(f"arke: WARNING, ignoring unreadable {paths.pool_file()} "
+              f"({type(e).__name__}: {e})", file=sys.stderr)
+        return {}
+    rows = doc.get("servers") if isinstance(doc, dict) else None
+    if not isinstance(rows, dict):
+        return {}
+    return {n: bool(r.get("pool")) for n, r in rows.items()
+            if isinstance(r, dict) and n in configured_servers()}
+
+
+def configured_servers() -> dict:
+    """The render servers the config names, without the discovered ones."""
+    return dict(config.get("render_servers", default={}) or {})
+
+
+def pool_choice_set_at(name: str) -> str | None:
+    try:
+        return json.loads(paths.pool_file().read_text())["servers"][name].get("setAt")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def in_config_pool(name: str) -> bool:
+    """Whether the config alone puts this server in the pool."""
+    pool = [n for n in _config_pool() if n in servers()]
+    return name in pool or (not pool and name == active_name())
+
+
+def set_pool_choice(name: str, on: bool | None) -> None:
+    """Put a configured server in the pool, take it out, or (None) forget the choice
+    so the config decides again. Raises KeyError for a server that is not configured."""
+    if name not in configured_servers():
+        raise KeyError(name)
+    try:
+        doc = json.loads(paths.pool_file().read_text())
+        rows = doc["servers"] if isinstance(doc.get("servers"), dict) else {}
+    except (OSError, ValueError, KeyError, AttributeError):
+        rows = {}
+    if on is None:
+        rows.pop(name, None)
+    else:
+        rows[name] = {"pool": bool(on), "setAt": _dt.datetime.now(_dt.timezone.utc)
+                      .strftime("%Y-%m-%dT%H:%M:%SZ")}
+    path = paths.pool_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"servers": rows}, indent=1))
+    tmp.replace(path)
+    print(f"arke-pool: {name} {'follows the config' if on is None else ('in' if on else 'out of')}"
+          f"{'' if on is None else ' the pool'}; pool is now {pool_names()}", file=sys.stderr)
 
 
 def pool_busy() -> dict[str, bool]:

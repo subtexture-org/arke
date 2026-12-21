@@ -97,6 +97,43 @@ def _set_render_active(body: dict) -> None:
                       f"{sorted(relay.servers())}") from None
 
 
+# ── server.<name>.pool ───────────────────────────────────────────────────────────
+
+def _server_pool(name: str) -> dict:
+    pool = relay.pool_names()
+    value = name in pool
+    chosen = name in relay.pool_choices()
+    changed_at = relay.pool_choice_set_at(name) if chosen else None
+    source = "control" if chosen else ("own file" if relay.in_config_pool(name) else "default")
+    if value:
+        detail = f"takes picture jobs with {len(pool) - 1} other server(s)" if len(pool) > 1 \
+            else "the only server taking picture jobs"
+    else:
+        detail = "takes no picture jobs from the pool"
+    confirm = None
+    if value and pool == [name]:
+        confirm = (f"{name} is the only server in the pool. With it out, picture requests "
+                   "are refused until a server is put back.")
+    return _entry(
+        id=f"server.{name}.pool", capability="pictures", group="backends", order=15,
+        label=f"{name} in the pool",
+        help="Whether picture jobs may be sent to this render server. Out of the pool it "
+             "is still reachable, and still serves as the active server if it is chosen.",
+        kind="toggle", value=value, state="ready", detail=detail, confirm=confirm,
+        source=source, changedAt=changed_at,
+        version=_version("server.pool", name, value, source, changed_at))
+
+
+def _set_server_pool(name: str, body: dict) -> None:
+    if body.get("reset") is True:
+        relay.set_pool_choice(name, None)
+        return
+    value = body.get("value")
+    if not isinstance(value, bool):
+        raise Refused(422, "bad_value", 'send {"value": true}, {"value": false} or {"reset": true}')
+    relay.set_pool_choice(name, value)
+
+
 # ── machine.<name>.use ───────────────────────────────────────────────────────────
 
 def _machine_use(name: str) -> dict:
@@ -234,6 +271,9 @@ def _set_group_run(name: str, body: dict) -> None:
 def _controls() -> dict:
     """Every control by id: (read, write). The machine and group controls follow the config."""
     found = {"render.active": (_render_active, _set_render_active)}
+    for name in sorted(relay.configured_servers()):
+        found[f"server.{name}.pool"] = (lambda n=name: _server_pool(n),
+                                        lambda body, n=name: _set_server_pool(n, body))
     for name in machines.spec():
         found[f"machine.{name}.use"] = (lambda n=name: _machine_use(n),
                                         lambda body, n=name: _set_machine_use(n, body))

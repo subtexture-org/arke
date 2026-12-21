@@ -51,6 +51,10 @@ def active_file() -> Path:
     return app_state_dir() / "active.json"
 
 
+def pool_file() -> Path:
+    return app_state_dir() / "pool.json"
+
+
 def machines_file() -> Path:
     return app_state_dir() / "machines.json"
 

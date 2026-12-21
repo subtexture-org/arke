@@ -41,6 +41,8 @@
 
 # The pool: the servers txt2img and img2img jobs are spread across, one job per
 # server at a time. Without it every job goes to `active`.
+# The control `server.<name>.pool` puts one configured server in or out at run time;
+# that choice is kept in the state directory and this list is left as written.
 #[render_pool]
 #enabled = ["gpu-box", "second-box"]
 # best_fit: the server with the smallest max_batch that fits the job goes first.

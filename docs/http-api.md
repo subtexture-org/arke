@@ -82,6 +82,7 @@ Arke's controls:
 | `id` | Kind | What it switches |
 | --- | --- | --- |
 | `render.active` | select | The active render server. The same choice as `POST /servers/active`. |
+| `server.<name>.pool` | toggle | Whether picture jobs may be sent to this render server, for each server under `[render_servers]`. The choice is kept in the state directory; `{"reset": true}` gives it back to `render_pool.enabled`. Taking the last server out carries a `confirm`, and picture requests are then refused until one is put back. |
 | `machine.<name>.use` | select | Which server a machine runs, for each machine under `[machines]` in the config. The choices are its configured uses and `off`. |
 | `group.<name>.run` | toggle | A rented group listed under `[rented_groups]`: on asks the provider to run it, off stops it. `costs` is its price per hour while it runs. |
 

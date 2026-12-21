@@ -196,6 +196,6 @@ def test_over_http_a_change_answers_202_while_it_runs(box, monkeypatch):
     monkeypatch.setattr(machines, "_spawn", lambda m, t: None)
     with TestClient(server.app) as c:
         ids = [e["id"] for e in c.get("/arke/controls").json()["controls"]]
-        assert ids == ["machine.box.use", "render.active"]
+        assert ids == ["machine.box.use", "render.active", "server.box.pool"]
         r = c.post("/arke/controls/machine.box.use", json={"value": "clips"})
         assert r.status_code == 202 and r.json()["target"] == "clips"
