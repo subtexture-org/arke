@@ -36,9 +36,12 @@ does not detach, unlike `iris start`; use `arke daemon start` to run in the
 background. `arke stop` and `arke status` are the same as `daemon stop` and
 `daemon status`.
 
-`controls` and `set` talk to the running Arke; see "Controls" in the HTTP API. In
-enforced mode `set` needs the machine owner's token: pass `--token`, or set
-`SUBTEXTURE_TOKEN`.
+`controls` and `set` talk to the running Arke; see "Controls" in the HTTP API. They
+send the token given with `--token` or in `SUBTEXTURE_TOKEN`. With neither, they ask
+`git lex identity token --owner` for the machine owner's token, so the person who
+owns the machine types `arke set <id> <value>` and nothing else. git-lex refuses that
+inside an agent's session; a read then uses the session's own token, and a change is
+refused. In enforced mode `set` needs the machine owner's token.
 
 - **run** serves until it is signalled. If another Arke is already running it
   prints the pid and exits with status 1. When stderr is a terminal, output goes to
