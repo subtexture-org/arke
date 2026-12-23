@@ -40,7 +40,7 @@ RUN pip install --no-cache-dir torch torchvision --index-url https://download.py
 
 # The Punctum Steer extension, at a pinned commit of the public punctum repo, so a
 # render that names it in alwayson_scripts works on a rented node as on a local one.
-ARG PUNCTUM_REF=ee713c1163f070bbaf57b03521788d9ade05d582
+ARG PUNCTUM_REF=5b5f406720b9bd5517b7e9acac1c272c81e57986
 RUN git clone https://github.com/subtexture-org/punctum.git /tmp/punctum \
     && git -C /tmp/punctum checkout ${PUNCTUM_REF} \
     && mkdir -p /app/forge-neo/extensions/punctum-steer \
