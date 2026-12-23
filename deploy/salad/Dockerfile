@@ -38,6 +38,15 @@ WORKDIR /app/forge-neo
 RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cu128 \
     && pip install --no-cache-dir -r requirements.txt
 
+# The Punctum Steer extension, at a pinned commit of the public punctum repo, so a
+# render that names it in alwayson_scripts works on a rented node as on a local one.
+ARG PUNCTUM_REF=ee713c1163f070bbaf57b03521788d9ade05d582
+RUN git clone https://github.com/subtexture-org/punctum.git /tmp/punctum \
+    && git -C /tmp/punctum checkout ${PUNCTUM_REF} \
+    && mkdir -p /app/forge-neo/extensions/punctum-steer \
+    && cp -r /tmp/punctum/extensions/punctum-steer/scripts /app/forge-neo/extensions/punctum-steer/ \
+    && rm -rf /tmp/punctum /app/forge-neo/extensions/punctum-steer/scripts/__pycache__
+
 # Models: baked from the build context, hashes already verified pod-side.
 COPY models/checkpoint/anatomyKrea2_turboV2FP8.safetensors models/Stable-diffusion/
 COPY models/vae/qwen_image_vae.safetensors                 models/VAE/

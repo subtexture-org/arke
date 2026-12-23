@@ -114,10 +114,14 @@ Build it on a pod: a local build needs the full base image on local disk.
 
 | file | builds on | what it adds |
 |---|---|---|
-| `Dockerfile` | the pod's base image | Forge and the baked models |
+| `Dockerfile` | the pod's base image | Forge, the baked models, and the Punctum Steer extension at a pinned commit (`PUNCTUM_REF`) |
 | `Dockerfile.layered` | an image with the models (`BASE_IMAGE`) | SageAttention 2.2.0 built for compute capability 8.6 / 8.9 / 12.0; the entrypoint, which runs Forge with `--sage --cuda-malloc` and copies its console to `/var/log/forge.log`, served read-only at `:8000/forge.log` behind the API credential |
 | `Dockerfile.int8` | a layered image (`BASE_IMAGE`) | an INT8 checkpoint set as the default model, for the 3090 class |
 | `Dockerfile.int8cr` | a layered image (`BASE_IMAGE`) | an INT8 ConvRot checkpoint set as the default model, for the 3090 class |
+
+`Dockerfile.layered` installs the same Punctum Steer extension, so an image layered on
+an older base has it too. To move to a newer version, change `PUNCTUM_REF` in both files
+and rebuild.
 
 One group per class tag (`deploy-salad.sh` header). `MEMORY_MB` matters: a host
 with too little system memory swaps under a large checkpoint and renders at a
