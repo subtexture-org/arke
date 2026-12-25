@@ -166,7 +166,7 @@ else
     ip link show tailscale0 >/dev/null 2>&1 && TUN_MODE=kernel
 fi
 echo "stage: tailnet device: ${TUN_MODE}"
-slug=$(echo "$gpu" | tr 'A-Z' 'a-z' | sed 's/nvidia//' | tr -c 'a-z0-9' '-' | tr -s '-' | sed 's/^-//;s/-$//' | cut -c1-30)
+slug=$(echo "$gpu" | tr 'A-Z' 'a-z' | sed 's/nvidia//' | tr -c 'a-z0-9' '-' | tr -s '-' | cut -c1-30 | sed 's/^-*//;s/-*$//')
 NODE_NAME="${NODE_NAME:-forge-colab-${slug}}"
 # An OAuth client secret joins as an ephemeral, preauthorized node: it leaves the
 # tailnet by itself once the VM is gone.
