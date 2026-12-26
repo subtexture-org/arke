@@ -455,6 +455,15 @@ async def forge_neo(path: str, request: Request) -> Response:
                                         "origin": "arke", "reason": "oversize", "scope": "request",
                                         "capacity_by_class": relay.pool_by_cap()}),
                             status_code=503, media_type="application/json")
+        # A free server skipped only because it is resting after a failed connection
+        # is an outage, not load: say "backend_down", as the failed call itself did.
+        resting = [n for n in relay.pool_names()
+                   if relay.resting(n) and not relay.pool_busy().get(n)]
+        if resting:
+            return Response(json.dumps({"error": f"render server(s) unreachable: {', '.join(resting)}",
+                                        "origin": "arke", "reason": "backend_down",
+                                        "scope": "fleet", "resting": resting}),
+                            status_code=503, media_type="application/json")
         return Response(json.dumps({"error": "all render backends busy",
                                     "origin": "arke", "reason": "busy", "scope": "fleet",
                                     "busy": relay.pool_busy(),
