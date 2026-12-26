@@ -7,7 +7,9 @@ tailnet tag `tag:forge`, on port 8000, with the credential in
 
 Arke hands a render to the first free server in its pool, so the node takes work only
 when the servers ahead of it are busy. For it to get any, the caller must send more
-than one render at a time: in Horae that is `image_workers` (2 for one extra node).
+than one render at a time: in Horae that is `image_workers`. Set it to the most servers
+you expect at once. A worker with no free server gets Arke's 503 busy, which Horae treats
+as a bounce: the item goes back in line with no attempt used, and the worker asks again.
 
 ## What you need
 
@@ -42,6 +44,7 @@ Settings (environment variables, all optional):
 | Variable | Default | Meaning |
 |---|---|---|
 | `CARDS` | `G4;H100;A100 --high-mem;A100;L4` | Cards to ask for, in order, separated by `;` |
+| `SLOT` | unset | A number, to run several supervisors at once: sessions and the node's tailnet name end in `-s<SLOT>`, and each supervisor watches only its own node |
 | `RETRY_S` | `120` | Seconds between rounds of asking when no card is free |
 | `IDLE_MIN` | `20` | Minutes with no pictures queued before the card is stopped |
 | `HORAE` | `http://127.0.0.1:7405` | Where to read the count of queued pictures |
