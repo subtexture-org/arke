@@ -14,7 +14,8 @@
 #   TS_AUTHKEY      tailnet key or OAuth client secret that may tag tag:forge; without it
 #                   the node does not join the tailnet (useful only to test the install)
 #   FORGE_API_AUTH  user:pass, the sdapi credential Arke sends to discovered nodes (required)
-#   NODE_NAME       tailnet hostname (default forge-colab-<gpu>)
+#   NODE_NAME       tailnet hostname (default forge-colab-<gpu>, or forge-colab-<gpu>-<NODE_SUFFIX>)
+#   NODE_SUFFIX     added to the default hostname, so two nodes on the same card type differ
 #   TS_TAG          tags to advertise (default tag:forge)
 #   ROOT            install folder (default /content/forgenode)
 #
@@ -167,7 +168,7 @@ else
 fi
 echo "stage: tailnet device: ${TUN_MODE}"
 slug=$(echo "$gpu" | tr 'A-Z' 'a-z' | sed 's/nvidia//' | tr -c 'a-z0-9' '-' | tr -s '-' | cut -c1-30 | sed 's/^-*//;s/-*$//')
-NODE_NAME="${NODE_NAME:-forge-colab-${slug}}"
+NODE_NAME="${NODE_NAME:-forge-colab-${slug}${NODE_SUFFIX:+-$NODE_SUFFIX}}"
 # An OAuth client secret joins as an ephemeral, preauthorized node: it leaves the
 # tailnet by itself once the VM is gone.
 KEY="$TS_AUTHKEY"

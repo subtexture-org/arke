@@ -10,6 +10,8 @@
 #      no pictures queued: colab stop, back to 1. If Colab ends the session itself, or
 #      the node leaves Arke's pool for 5 minutes: back to 1.
 # Kernel cells only: `colab ssh` is refused (HTTP 403) on GPU runtimes.
+# SLOT=N lets several supervisors run at once: each names its sessions and its node with
+# -sN and watches only its own node. Without SLOT the names carry no suffix.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export COLAB_CLI_ASSIGN_RETRIES=0
@@ -20,14 +22,21 @@ STATE="${STATE:-$HOME/.local/state/arke/colab-forge}"
 IDLE_MIN="${IDLE_MIN:-20}"
 RETRY_S="${RETRY_S:-120}"
 CARDS="${CARDS:-G4;H100;A100 --high-mem;A100;L4}"
-export FORGE_API_AUTH_FILE TS_AUTHKEY_FILE
+NODE_SUFFIX="${SLOT:+s$SLOT}"
+export FORGE_API_AUTH_FILE TS_AUTHKEY_FILE NODE_SUFFIX
 : "${FORGE_API_AUTH_FILE:?}" "${TS_AUTHKEY_FILE:?}"
 mkdir -p "$STATE"; chmod 700 "$STATE"
 ts() { date '+%F %T'; }
 queued() { curl -s -m 10 "$HORAE/horae/health" | python3 -c 'import json,sys; print(json.load(sys.stdin)["images"]["queued"])' 2>/dev/null || echo "?"; }
-in_pool() { curl -s -m 10 "$ARKE/arke/health" | python3 -c 'import json,sys; print(sum(1 for n in json.load(sys.stdin)["pool"] if "colab" in n))' 2>/dev/null || echo "?"; }
+# This supervisor's node: a colab node whose name ends in -sN for SLOT=N, or one with no
+# -sN suffix when SLOT is unset.
+in_pool() { curl -s -m 10 "$ARKE/arke/health" | python3 -c '
+import json, os, re, sys
+suf = os.environ.get("NODE_SUFFIX", "")
+mine = lambda n: "colab" in n and (n.endswith("-" + suf) if suf else not re.search(r"-s[0-9]+$", n))
+print(sum(1 for n in json.load(sys.stdin)["pool"] if mine(n)))' 2>/dev/null || echo "?"; }
 active() { $C usage 2>&1 | grep -o 'Active assignments: [0-9]*' | tr -dc 0-9; }
-name_of() { echo "forge-$(echo "$1" | tr -d ' -' | tr 'A-Z' 'a-z')"; }
+name_of() { echo "forge-$(echo "$1" | tr -d ' -' | tr 'A-Z' 'a-z')${NODE_SUFFIX:+-$NODE_SUFFIX}"; }
 
 while true; do
     said=0
@@ -54,10 +63,11 @@ while true; do
     done
 
     LOG="$STATE/cell-$S-$(date +%m%d-%H%M).log"
-    python3 "$HERE/make_cell.py" "$STATE/cell.py"
-    $C exec -s "$S" --timeout 0 -f "$STATE/cell.py" > "$LOG" 2>&1 &
+    CELLPY="$STATE/cell-$S.py"
+    python3 "$HERE/make_cell.py" "$CELLPY"
+    $C exec -s "$S" --timeout 0 -f "$CELLPY" > "$LOG" 2>&1 &
     CELL=$!
-    sleep 20; rm -f "$STATE/cell.py"
+    sleep 20; rm -f "$CELLPY"
     echo "$(ts) setup running on $S (log $LOG)"
 
     up=0
