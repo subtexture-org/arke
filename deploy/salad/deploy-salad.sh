@@ -32,10 +32,14 @@ MEMORY_MB="${MEMORY_MB:-16384}"   # system memory per machine; too little makes 
 # of 1280, so every response larger than one packet is lost while small ones
 # arrive. 1150 leaves margin; tailscaled reads this variable.
 TS_DEBUG_MTU="${TS_DEBUG_MTU:-1150}"
+# Credentials go into the JSON body below as strings; escape any quote or backslash.
+jesc() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1])[1:-1])' "$1"; }
+TS_AUTHKEY="$(jesc "$TS_AUTHKEY")"; FORGE_API_AUTH="$(jesc "$FORGE_API_AUTH")"
+DOCKERHUB_TOKEN="$(jesc "$DOCKERHUB_TOKEN")"
 # Patching a group later: Salad's merge-patch replaces
 # container.environment_variables as a whole. Send all four keys every time, or
 # the entrypoint stops on a missing FORGE_API_AUTH.
-"https://api.salad.com/api/public/organizations/${SALAD_ORG}/projects/${SALAD_PROJECT}/containers"
+API="https://api.salad.com/api/public/organizations/${SALAD_ORG}/projects/${SALAD_PROJECT}/containers"
 
 curl -sS -X POST "$API" \
   -H "Salad-Api-Key: ${SALAD_API_KEY}" \
