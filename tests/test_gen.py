@@ -40,6 +40,9 @@ def _stub(name: str, pending: int, want_auth: str | None = None):
                 return self._send(418, b'{"error": "upstream said so"}')
             self._send(200, json.dumps({"server": name, "method": self.command, "path": self.path,
                                         "ctype": self.headers.get("Content-Type"),
+                                        "auth": self.headers.get("Authorization"),
+                                        "key": self.headers.get("X-Api-Key"),
+                                        "async": self.headers.get("X-Async"),
                                         "body": body.decode("latin-1")}).encode())
         do_GET = do_POST = do_PUT = do_DELETE = _handle
 
@@ -59,6 +62,12 @@ class GenTest(unittest.TestCase):
         cls.auth.close()
         want = "Basic " + base64.b64encode(b"user:secret").decode()
         cls.busy, cls.idle = _stub("busy", 3), _stub("idle", 0, want_auth=want)
+        cls.key = tempfile.NamedTemporaryFile("w", suffix=".key", delete=False)
+        cls.key.write("sk-test\n")
+        cls.key.close()
+        os.chmod(cls.key.name, 0o600)
+        os.chmod(cls.auth.name, 0o600)
+        cls.cloud = _stub("cloud", 0)
         dead = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
         cls.dead_port = dead.server_address[1]
         dead.server_close()
@@ -72,17 +81,28 @@ class GenTest(unittest.TestCase):
                          "auth_file": cls.auth.name, "info": {"paid": True}},
                 "dead": {"url": f"http://127.0.0.1:{cls.dead_port}"},
             }},
+            "cloud": {"api": "provider", "probe_path": "/queue", "pass_headers": ["X-Async", "Authorization"],
+                      "servers": {
+                          "bearer": {"url": f"http://127.0.0.1:{cls.cloud.server_address[1]}",
+                                     "auth_file": cls.key.name, "auth": "bearer"},
+                          "header": {"url": f"http://127.0.0.1:{cls.cloud.server_address[1]}",
+                                     "auth_file": cls.key.name, "auth": "header:X-Api-Key"},
+                          "typo": {"url": f"http://127.0.0.1:{cls.cloud.server_address[1]}",
+                                   "auth_file": cls.key.name, "auth": "bearre"},
+                      }},
             "pic": {"api": "forge-neo", "probe_path": "/queue", "forward": False,
                     "servers": {"busy": {"url": f"http://127.0.0.1:{cls.busy.server_address[1]}"}}},
         }}}
         gen.refresh()
         cls.addClassCleanup(os.unlink, cls.auth.name)
+        cls.addClassCleanup(os.unlink, cls.key.name)
 
     @classmethod
     def tearDownClass(cls):
         config._cache = None
         cls.busy.shutdown()
         cls.idle.shutdown()
+        cls.cloud.shutdown()
 
     def test_table(self):
         k = gen.snapshot("vid")
@@ -138,6 +158,32 @@ class GenTest(unittest.TestCase):
         with self.assertRaises(gen.Unreachable):
             gen.forward("vid", "dead", row, "prompt", method="POST", body=b"{}",
                         content_type="application/json", query="")
+
+    def _cloud(self, name, extra=None):
+        _, body, _ = gen.forward("cloud", name, gen.server("cloud", name), "submit",
+                                 method="POST", body=b"{}", content_type="application/json",
+                                 query="", extra_headers=extra)
+        return json.loads(body)
+
+    def test_bearer_key(self):
+        got = self._cloud("bearer")
+        self.assertEqual((got["auth"], got["key"]), ("Bearer sk-test", None))
+
+    def test_named_header_key(self):
+        got = self._cloud("header")
+        self.assertEqual((got["auth"], got["key"]), (None, "sk-test"))
+
+    def test_unknown_auth_is_reported_down(self):
+        row = gen.snapshot("cloud")["servers"]["typo"]
+        self.assertFalse(row["up"])
+        self.assertIn("unknown auth", row["error"])
+        self.assertNotIn("sk-test", json.dumps(gen.snapshot("cloud")))
+
+    def test_pass_headers_relay_but_never_authorization(self):
+        self.assertEqual(gen.pass_headers("cloud"), ("X-Async",))
+        self.assertEqual(gen.pass_headers("vid"), ())
+        got = self._cloud("bearer", {"X-Async": "enable", "Authorization": "Bearer caller"})
+        self.assertEqual((got["async"], got["auth"]), ("enable", "Bearer sk-test"))
 
     def test_tailscale_peers(self):
         status = {"Peer": {
