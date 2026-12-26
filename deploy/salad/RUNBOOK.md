@@ -110,6 +110,29 @@ Build it on a pod: a local build needs the full base image on local disk.
    config, builds with the memory-safe flags, pushes, and deletes the credential.
 4. Terminate the pod.
 
+## The vanilla image (stock Krea 2 Turbo)
+
+`make_vanilla_layer.py` writes one layer tar holding the stock
+`krea2_turbo_fp8_scaled.safetensors`, a `config.json` that makes it the default
+checkpoint for the krea preset, the Punctum Steer extension, and a whiteout that
+removes the finetune checkpoint from the image's filesystem. `crane append` puts that
+layer on an existing layered image; the base layers go by reference, so only the
+new layer (about 13 GB) is uploaded.
+
+Run it where the upload is fast (a Colab CPU runtime works; no GPU is needed):
+
+1. Download the checkpoint from Hugging Face (`Comfy-Org/Krea-2`,
+   `diffusion_models/krea2_turbo_fp8_scaled.safetensors`) and check its SHA-256
+   (`eb4dd8c612cfd10f64f25b057e6e6bbcb5737c94a7372177e456dbf7579502f1`).
+2. Fetch `extensions/punctum-steer/scripts/punctum_steer.py` from the punctum repo at
+   `PUNCTUM_REF`.
+3. `python3 make_vanilla_layer.py <checkpoint> punctum_steer.py layer.tar`
+4. `DOCKER_CONFIG=<dir with a one-shot config.json> crane append -b
+   docker.io/<account>/<image>:<base tag> -f layer.tar -t docker.io/<account>/<image>:<tag>`
+
+The finetune's bytes stay in the image's download (a whiteout hides a file, it does
+not shrink the layer below it), so the pull is the base size plus 13 GB.
+
 ## The Dockerfiles
 
 | file | builds on | what it adds |
