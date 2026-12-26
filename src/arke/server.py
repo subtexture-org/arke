@@ -192,10 +192,12 @@ async def _gen_forward(kind: str, name: str | None, path: str, request: Request)
         return _gen_refusal(404, f"unknown {kind} server {name!r}", kind=kind,
                             servers=gen.snapshot(kind)["servers"])
     body = await request.body()
+    extra = {h: request.headers[h] for h in gen.pass_headers(kind) if h in request.headers}
     try:
         status, payload, headers = await run_in_threadpool(
             gen.forward, kind, name, row, path, method=request.method, body=body,
-            content_type=request.headers.get("content-type"), query=request.url.query)
+            content_type=request.headers.get("content-type"), query=request.url.query,
+            extra_headers=extra)
     except gen.Unreachable as e:
         return _gen_refusal(503, f"{kind} server {name!r} did not answer: {e}",
                             reason="backend_down", scope="fleet", kind=kind, server=name,

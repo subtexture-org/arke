@@ -57,6 +57,23 @@ Adding a model is a config block, not code:
     auth_file = "comfy-api-auth"       # a file holding user:password
     info = { max_seconds = 12, paid = true }
 
+A hosted API that takes a key instead of user:password names how the key is sent:
+
+    [gen.kinds.cloud-pics]
+    api = "some-provider"
+    probe_path = "/tasks/none"         # any cheap GET the key is checked on
+    pass_headers = ["X-Async"]         # request headers relayed as they came; by default
+                                       # only Content-Type goes on
+
+    [gen.kinds.cloud-pics.servers.provider]
+    url = "https://api.example.com/v1"
+    auth_file = "provider-api-key"     # a file holding the key alone
+    auth = "bearer"                    # "basic" (the default, user:password),
+                                       # "bearer" (Authorization: Bearer <key>), or
+                                       # "header:<Name>" (<Name>: <key>)
+
+The caller's own Authorization never goes upstream: Arke sends the server's.
+
 A `tailscale` server stands for every ONLINE tailnet machine whose hostname starts
 with the prefix (or carries the tag); each appears in the table under its own
 hostname, so a provider swapping machines needs no edit here.
@@ -112,7 +129,14 @@ def _auth(server: dict) -> tuple[dict[str, str], str | None]:
     cred = read_secret(path)
     if cred is None:
         return {}, f"no credential at {resolve(path)}"
-    return basic_auth(cred), None
+    how = str(server.get("auth") or "basic")
+    if how == "basic":
+        return basic_auth(cred), None
+    if how == "bearer":
+        return {"Authorization": f"Bearer {cred}"}, None
+    if how.startswith("header:") and how[len("header:"):].strip():
+        return {how[len("header:"):].strip(): cred}, None
+    return {}, f"unknown auth {how!r}: use basic, bearer or header:<Name>"
 
 
 def _tailscale_peers(ts: dict, status: dict) -> dict[str, str]:
@@ -271,12 +295,22 @@ class Unreachable(Exception):
     """The server gave no HTTP response at all."""
 
 
+def pass_headers(kind: str) -> tuple[str, ...]:
+    """The request headers this kind relays upstream besides Content-Type."""
+    names = (kinds().get(kind) or {}).get("pass_headers") or []
+    return tuple(str(n) for n in names if str(n).lower() not in ("authorization", "host"))
+
+
 def forward(kind: str, name: str, row: dict, path: str, *, method: str, body: bytes | None,
-            content_type: str | None, query: str) -> tuple[int, bytes, dict[str, str]]:
+            content_type: str | None, query: str,
+            extra_headers: dict[str, str] | None = None) -> tuple[int, bytes, dict[str, str]]:
     """One request to one server, as it came. Returns the upstream's status, body and
-    the relayed headers. An HTTP error status is an answer, not a failure."""
+    the relayed headers. An HTTP error status is an answer, not a failure.
+    `extra_headers` are the caller's headers this kind passes on (see pass_headers);
+    the server's own auth is set after them, so a caller cannot replace it."""
     url = f"{row['url']}/{path}" + (f"?{query}" if query else "")
-    headers = dict(row.get("_auth") or {})
+    headers = dict(extra_headers or {})
+    headers.update(row.get("_auth") or {})
     if content_type:
         headers["Content-Type"] = content_type
     req = urllib.request.Request(url, data=body if body else None, method=method, headers=headers)
