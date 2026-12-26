@@ -359,6 +359,24 @@ def pool_by_cap() -> dict:
     return out
 
 
+# A server that could not be reached rests for UNREACHABLE_REST_S: dispatch skips it,
+# so the next jobs go to servers that answer. A refused connection fails at once, so
+# without the rest a dead server is never busy and stays first in dispatch order,
+# taking every job and failing each one while the working servers wait.
+UNREACHABLE_REST_S = 30.0
+_rest_until: dict[str, float] = {}
+
+
+def rest(name: str) -> None:
+    """Skip `name` in dispatch for UNREACHABLE_REST_S seconds."""
+    _rest_until[name] = _time.monotonic() + UNREACHABLE_REST_S
+
+
+def resting(name: str) -> bool:
+    """Is `name` resting after a failed connection?"""
+    return _time.monotonic() < _rest_until.get(name, 0.0)
+
+
 # Dispatch decisions are serialized: checking that a server is free and taking its
 # lock must be one step, or two threads could both claim the same free server.
 # Every acquire below is non-blocking, so this guard is held only briefly.
@@ -377,7 +395,7 @@ def acquire_render_backend(*, only: str | None = None,
     release_render_backend() in a finally."""
     with _dispatch_guard:
         for n in ([only] if only else _dispatch_order()):
-            if n not in servers():
+            if n not in servers() or (not only and resting(n)):
                 continue
             limit = server_max_batch(n)
             if limit is not None and (images is None or images > limit):
@@ -424,7 +442,8 @@ def acquire_reshaped(images: int) -> tuple[str, int, int] | None:
     it. The largest free limit wins, so the job needs the fewest passes."""
     with _dispatch_guard:
         candidates = [(server_max_batch(n) or 0, i, n) for i, n in enumerate(pool_names())
-                      if n in servers() and server_max_batch(n) is not None]
+                      if n in servers() and server_max_batch(n) is not None
+                      and not resting(n)]
         for cap, _, n in sorted(candidates, key=lambda c: (-c[0], c[1])):
             if _lock_for(n).acquire(blocking=False):
                 bs, it = shape_for(images, cap)
@@ -542,6 +561,7 @@ def relay(upstream_path: str, *, method: str = "GET", body: bytes | None = None,
         return e.code, e.read(), ctype
     except _TRANSIENT as e:
         _done(None, e)
+        rest(name)
         raise UpstreamUnavailable(
             f"render server {name!r} unreachable at {base}: "
             f"{type(e).__name__}: {e}") from e

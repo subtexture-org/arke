@@ -176,6 +176,41 @@ def test_oversize_job_is_reshaped_onto_biggest_free_card(monkeypatch):
     relay.release_render_backend("forge-4090"); relay.release_render_backend("forge-3090")
 
 
+def test_unreachable_server_rests_so_others_take_the_work(monkeypatch):
+    """A server that refuses connections fails at once and is never busy; after one
+    failed connection dispatch must skip it until its rest is over."""
+    import urllib.error
+    from arke import relay
+    monkeypatch.setattr(relay, "pool_names", lambda: ["dead-box", "live-box"])
+    monkeypatch.setattr(relay, "_dispatch_order", lambda: ["dead-box", "live-box"])
+    monkeypatch.setattr(relay, "servers", lambda: {"dead-box": "http://a", "live-box": "http://b"})
+    monkeypatch.setattr(relay, "server_max_batch", lambda n: None)
+    monkeypatch.setattr(relay, "server_headers", lambda n: {})
+    monkeypatch.setattr(relay, "_backend_locks", {})
+    monkeypatch.setattr(relay, "_rest_until", {})
+
+    def refuse(*a, **k):
+        raise urllib.error.URLError("Connection refused")
+    monkeypatch.setattr(relay.urllib.request, "urlopen", refuse)
+
+    assert relay.acquire_render_backend(images=1) == "dead-box"
+    try:
+        relay.relay("sdapi/v1/txt2img", method="POST", body=b"{}", server="dead-box")
+        raise AssertionError("expected UpstreamUnavailable")
+    except relay.UpstreamUnavailable:
+        pass
+    finally:
+        relay.release_render_backend("dead-box")
+    assert relay.resting("dead-box")
+    assert relay.acquire_render_backend(images=1) == "live-box"   # the dead box is skipped
+    assert relay.acquire_render_backend(images=1) is None         # live box busy → busy 503
+    assert relay.acquire_render_backend(only="dead-box") == "dead-box"  # a pinned job still goes
+    relay.release_render_backend("dead-box"); relay.release_render_backend("live-box")
+    relay._rest_until["dead-box"] = 0.0                           # rest over
+    assert relay.acquire_render_backend(images=1) == "dead-box"
+    relay.release_render_backend("dead-box")
+
+
 def test_reshape_when_exact_fit_card_is_busy(monkeypatch):
     """local-box (cap 4) busy, a cap-3 node idle, a 4-image job →
     must come back reshaped (2×2) on the idle node, not 'busy'."""
