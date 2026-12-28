@@ -133,6 +133,15 @@ Run it where the upload is fast (a Colab CPU runtime works; no GPU is needed):
 The finetune's bytes stay in the image's download (a whiteout hides a file, it does
 not shrink the layer below it), so the pull is the base size plus 13 GB.
 
+### A new Punctum Steer only
+
+To move the vanilla image to a newer Punctum Steer, append one more small layer that
+holds just `app/forge-neo/extensions/punctum-steer/scripts/punctum_steer.py` (a few
+KB) to the current vanilla tag, with the same `crane append` and a new tag. Nothing
+else is rebuilt or uploaded, and a node that already holds the old tag pulls only that
+layer. Check it by reading the top layer (`crane manifest`, then `crane blob` on the
+last layer's digest), not with `crane export`, which streams the whole image.
+
 ## The Dockerfiles
 
 | file | builds on | what it adds |
