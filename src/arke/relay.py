@@ -190,7 +190,7 @@ def pool_names() -> list[str]:
     """The backends GPU POSTs dispatch across, in dispatch-preference order.
     `render_pool.enabled` in config, filtered to known servers; absent/empty →
     [active]."""
-    from . import discovery
+    from . import discovery, machines
     known = servers()
     chosen = pool_choices()
     names = [n for n in _config_pool() if n in known and chosen.get(n) is not False]
@@ -199,12 +199,17 @@ def pool_names() -> list[str]:
         # Discovered nodes join after the static pool, so configured servers are
         # tried first.
         names += [n for n in discovery.servers() if n not in names]
+    # A server whose machine is on a not-pooled use (pictures-mine) runs for someone
+    # calling it directly; queued work does not reach it.
+    names = [n for n in names if not machines.withheld(n)]
     if names:
         return names
     # With no pool at all the active server takes the jobs, unless a control took
     # that very server out: then the pool is empty and says so.
     active = active_name()
-    return [active] if active and chosen.get(active) is not False else []
+    if not active or chosen.get(active) is False or machines.withheld(active):
+        return []
+    return [active]
 
 
 def _config_pool() -> list[str]:

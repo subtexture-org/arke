@@ -31,6 +31,15 @@ waits until that answers.
     as = "clips"             # the same server as `clips`: nothing is stopped or started
     pooled = false
 
+A not-pooled use of a picture server (one with `render_server`) keeps that server out
+of the render pool while it runs: queued renders wait, and calls made to it directly
+still work.
+
+    [machines.gpu-box.uses.pictures-mine]
+    label = "Pictures, for my own use (not in the pool)"
+    as = "pictures"
+    pooled = false
+
 A use that runs several servers lists a probe for each. It counts as running while
 any of them answers (so a switch away stops all of it) and as started once all do:
 
@@ -233,6 +242,20 @@ def current(machine: str, *, fresh: bool = False) -> str:
     on = [n for n in us if _server(machine, n) == up[0]]
     private = [n for n in on if us[n].get("pooled") is False]
     return (private or on)[0]
+
+
+def withheld(render_server: str) -> bool:
+    """Whether a control put a machine on a not-pooled use of the server named
+    `render_server` (a `pictures-mine` beside `pictures`): the server runs, and the
+    render pool leaves it out, so queued work does not reach it."""
+    for m in spec():
+        chosen = stored(m)[0]
+        us = uses(m)
+        if not chosen or chosen not in us or us[chosen].get("pooled") is not False:
+            continue
+        if str(us.get(_server(m, chosen), {}).get("render_server") or "") == render_server:
+            return True
+    return False
 
 
 def in_use(machine: str, use: str) -> bool:
