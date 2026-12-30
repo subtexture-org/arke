@@ -31,6 +31,15 @@ waits until that answers.
     as = "clips"             # the same server as `clips`: nothing is stopped or started
     pooled = false
 
+A use that runs several servers lists a probe for each. It counts as running while
+any of them answers (so a switch away stops all of it) and as started once all do:
+
+    [machines.gpu-box.uses.import]
+    label = "Import: captions and embeddings"
+    start = "~/gpu-box/import-mode.sh start"     # starts only what is not running
+    stop = "~/gpu-box/import-mode.sh stop"
+    probe = ["http://192.0.2.10:8000/healthz", "http://192.0.2.10:8010/healthz"]
+
 `start` and `stop` are run as `ssh ... "<command>"`, with the command passed as one
 argument. They come from this config and nowhere else: a request names a use, never
 a command. "off" is always a choice and stops whatever runs.
@@ -188,12 +197,27 @@ def _probe(url: str, *, fresh: bool = False) -> dict:
     return got
 
 
+def _probes(use: dict) -> list[str]:
+    """A use's probe urls: `probe` is one url or a list of them."""
+    p = use.get("probe")
+    return [str(u) for u in p] if isinstance(p, list) else [str(p)] if p else []
+
+
+def _any_up(use: dict, *, fresh: bool = False) -> bool:
+    return any(_probe(u, fresh=fresh)["up"] for u in _probes(use))
+
+
+def _all_up(use: dict, *, fresh: bool = False) -> bool:
+    urls = _probes(use)
+    return bool(urls) and all(_probe(u, fresh=fresh)["up"] for u in urls)
+
+
 def running(machine: str, *, fresh: bool = False) -> list[str]:
-    """The servers answering on the machine, by the use that holds their probe."""
+    """The servers answering on the machine, by the use that holds their probe. A use
+    with several probes counts while any of them answers."""
     us = uses(machine)
     return [name for name, u in us.items()
-            if _server(machine, name) == name and u.get("probe")
-            and _probe(str(u["probe"]), fresh=fresh)["up"]]
+            if _server(machine, name) == name and _any_up(u, fresh=fresh)]
 
 
 def current(machine: str, *, fresh: bool = False) -> str:
@@ -294,22 +318,23 @@ def _move(machine: str, target: str) -> None:
                     raise Problem(f"{what} was still rendering after {wait_idle:g} s; "
                                   "nothing was stopped")
                 held.append(lock)                     # no new render reaches it now
-            probe = str(use["probe"])
+            probe = _probes(use)[0]                   # the one whose body tells the queue
             if not _wait(lambda: not _queue(use, _probe(probe, fresh=True)["doc"]), wait_idle):
                 left = _queue(use, _probe(probe, fresh=True)["doc"])
                 raise Problem(f"{what} still had {left} job(s) running or waiting after "
                               f"{wait_idle:g} s; nothing was stopped")
             _step(machine, f"stopping {what}")
             _ssh(machine, str(use["stop"]))
-            if not _wait(lambda: not _probe(probe, fresh=True)["up"], 60):
-                raise Problem(f"{what} still answers at {probe} after its stop command")
-        if want is not None and want not in running(machine, fresh=True):
+            if not _wait(lambda: not _any_up(use, fresh=True), 60):
+                raise Problem(f"{what} still answers after its stop command")
+        if want is not None and not _all_up(us[want], fresh=True):
             use, what = us[want], label(machine, target)
             _step(machine, f"starting {what}")
             _ssh(machine, str(use["start"]))
             timeout = float(m.get("start_timeout_s", 180))
-            if not _wait(lambda: _probe(str(use["probe"]), fresh=True)["up"], timeout):
-                raise Problem(f"{what} was started but did not answer at {use['probe']} "
+            if not _wait(lambda: _all_up(use, fresh=True), timeout):
+                down = [u for u in _probes(use) if not _probe(u, fresh=True)["up"]]
+                raise Problem(f"{what} was started but did not answer at {', '.join(down)} "
                               f"within {timeout:g} s")
     finally:
         for lock in held:
