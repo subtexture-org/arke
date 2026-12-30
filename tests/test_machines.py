@@ -233,3 +233,15 @@ def test_a_use_with_several_probes_names_the_one_that_did_not_answer(box, monkey
                         lambda machine, command: box.ran.append(command) or box.up.add("cap"))
     _set("import")
     assert EMB in machines.failed("box") and CAP not in machines.failed("box")
+
+
+def test_a_not_pooled_picture_use_keeps_the_server_out_of_the_render_pool(box, monkeypatch):
+    cfg = {**CFG, "machines": {"box": {**CFG["machines"]["box"], "uses": {
+        **CFG["machines"]["box"]["uses"],
+        "pictures-mine": {"label": "Pictures, mine", "as": "pictures", "pooled": False}}}}}
+    monkeypatch.setattr(config, "_cache", cfg)
+    assert _set("pictures")["value"] == "pictures" and relay.pool_names() == ["box"]
+    e = _set("pictures-mine")                      # same server: nothing stopped or started
+    assert box.ran == ["start-pics"] and box.up == {"pictures"} and e["value"] == "pictures-mine"
+    assert relay.pool_names() == [] and machines.withheld("box")
+    assert _set("pictures")["value"] == "pictures" and relay.pool_names() == ["box"]
