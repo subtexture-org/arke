@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from arke import config, controls, gen, machines, relay
 
 PICS, CLIPS = "http://192.0.2.10:7860/p", "http://192.0.2.10:8188/queue"
+CAP, EMB = "http://192.0.2.10:8000/healthz", "http://192.0.2.10:8010/healthz"
 CFG = {
     "render_servers": {"box": "http://192.0.2.10:7860"}, "active": "box",
     "machines": {"box": {
@@ -35,9 +36,11 @@ def box(monkeypatch):
 
     b = Box()
     b.up, b.ran, b.dead = set(), [], set()
-    names = {PICS: "pictures", CLIPS: "clips"}
+    names = {PICS: "pictures", CLIPS: "clips", CAP: "cap", EMB: "emb"}
     commands = {"start-pics": ("add", "pictures"), "stop-pics": ("discard", "pictures"),
-                "start-clips": ("add", "clips"), "stop-clips": ("discard", "clips")}
+                "start-clips": ("add", "clips"), "stop-clips": ("discard", "clips"),
+                "start-import": ("update", {"cap", "emb"}),
+                "stop-import": ("difference_update", {"cap", "emb"})}
 
     def get(url):
         up = names[url] in b.up
@@ -60,6 +63,14 @@ def box(monkeypatch):
     monkeypatch.setattr(relay, "_backend_locks", {})
     monkeypatch.setattr(gen, "refresh", lambda: None)
     return b
+
+
+def _with_import(monkeypatch):
+    cfg = {**CFG, "machines": {"box": {**CFG["machines"]["box"], "uses": {
+        **CFG["machines"]["box"]["uses"],
+        "import": {"label": "Import", "start": "start-import", "stop": "stop-import",
+                   "probe": [CAP, EMB]}}}}}
+    monkeypatch.setattr(config, "_cache", cfg)
 
 
 def _entry():
@@ -199,3 +210,26 @@ def test_over_http_a_change_answers_202_while_it_runs(box, monkeypatch):
         assert ids == ["machine.box.use", "render.active", "server.box.pool"]
         r = c.post("/arke/controls/machine.box.use", json={"value": "clips"})
         assert r.status_code == 202 and r.json()["target"] == "clips"
+
+
+def test_a_use_with_several_probes_is_started_until_all_answer_and_stopped_while_any_does(
+        box, monkeypatch):
+    _with_import(monkeypatch)
+    box.up.add("cap")                      # half of it left running by hand
+    machines._seen.clear()
+    assert _entry()["value"] == "import"
+    e = _set("import")                     # its start runs again for the missing half
+    assert box.ran == ["start-import"] and box.up == {"cap", "emb"} and e["value"] == "import"
+    box.up.discard("emb")                  # one half has died: a switch away still stops it
+    machines._seen.clear()
+    e = _set("pictures")
+    assert box.ran[1:] == ["stop-import", "start-pics"] and box.up == {"pictures"}
+    assert _set("import")["value"] == "import" and box.up == {"cap", "emb"}
+
+
+def test_a_use_with_several_probes_names_the_one_that_did_not_answer(box, monkeypatch):
+    _with_import(monkeypatch)
+    monkeypatch.setattr(machines, "_ssh",          # its start brings up only one half
+                        lambda machine, command: box.ran.append(command) or box.up.add("cap"))
+    _set("import")
+    assert EMB in machines.failed("box") and CAP not in machines.failed("box")
